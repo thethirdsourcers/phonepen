@@ -1,0 +1,8 @@
+// The website: static files on Cloudflare. Deploy by hand: cd site && npx wrangler@4 deploy
+{
+  "name": "phonepen",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": { "directory": "public", "not_found_handling": "404-page" },
+  "routes": [{ "pattern": "phonepen.thethirdsourcers.com", "custom_domain": true }]
+}

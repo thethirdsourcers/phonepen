@@ -1,0 +1,12 @@
+build/
+.gradle/
+.kotlin/
+local.properties
+.DS_Store
+mac/.codesign-id
+keystore.properties
+*.jks
+*.p12
+.wrangler/
+/downloads/
+/output/

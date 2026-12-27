@@ -1,0 +1,27 @@
+name: Site
+
+# site/ on Cloudflare: https://phonepen.thethirdsourcers.com
+
+on:
+  push:
+    branches: [main]
+    paths: [site/**, .github/workflows/site.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: site
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::warning::Site not deployed: the CLOUDFLARE_API_TOKEN secret isn't set."; exit 0; fi
+          npx --yes wrangler@4 deploy
+        working-directory: site

@@ -1,0 +1,458 @@
+package com.phonepen
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.Bundle
+import android.os.SystemClock
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONObject
+
+private const val FILL = LinearLayout.LayoutParams.MATCH_PARENT
+private const val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
+private const val ACCENT = 0xFF5A9EFF.toInt()
+
+class MainActivity : Activity() {
+    private lateinit var link: MacLink
+    private lateinit var pad: PadView
+    private lateinit var rails: List<LinearLayout>
+    private lateinit var message: LinearLayout
+    private lateinit var title: TextView
+    private lateinit var body: TextView
+    private lateinit var scan: Button
+    private lateinit var picker: LinearLayout
+    private lateinit var guide: View
+    private lateinit var sizePanel: LinearLayout
+    private lateinit var slider: SeekBar
+    private lateinit var preview: StrokePreview
+    private var pickerMode: String? = null // "screen" or "mouse" while the picker is open
+    private var state: JSONObject? = null
+    private val appIcons = mutableMapOf<String, Bitmap>()
+    private var inkTool = "pen" // what the pen button goes back to from the eraser
+    private var lastScreen = "" // where Draw on Screen was last used
+
+    private lateinit var tools: Map<String, ImageButton>
+    private lateinit var colors: List<ImageButton>
+    private lateinit var size: ImageButton
+    private lateinit var modes: Map<String, ImageButton>
+    private lateinit var actions: Map<String, ImageButton>
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        link = MacLink(this, ::show, ::showIcon)
+
+        tools = mapOf(
+            "pen" to icon(R.drawable.ic_pen, "Pen", "tool pen"),
+            "highlighter" to icon(R.drawable.ic_highlighter, "Highlighter", "tool highlighter"),
+            "eraser" to icon(R.drawable.ic_eraser, "Eraser", "tool eraser"),
+        )
+        colors = List(4) { icon(0, "Colour ${it + 1}", "color $it") }
+        size = icon(0, "Thickness", null) { val open = sizePanel.visibility == View.VISIBLE; closePanels(); if (!open) sizePanel.visibility = View.VISIBLE }
+        modes = mapOf(
+            "page" to icon(R.drawable.ic_page, "Notes", "mode page") { closePanels() },
+            "screen" to icon(R.drawable.ic_screen, "Draw on Mac screen", null) { togglePicker("screen") },
+            "mouse" to icon(R.drawable.ic_mouse, "Mouse", null) { togglePicker("mouse") },
+        )
+        actions = mapOf(
+            "undo" to icon(R.drawable.ic_undo, "Undo", "undo"),
+            "redo" to icon(R.drawable.ic_redo, "Redo", "redo"),
+            "clear" to icon(R.drawable.ic_clear, "Clear", "clear"),
+            "prev" to icon(R.drawable.ic_prev, "Previous page", "prev"),
+            "next" to icon(R.drawable.ic_next, "Next or new page", "next"),
+        )
+        val info = icon(R.drawable.ic_info, "How to use the pen", null) { val open = guide.visibility == View.VISIBLE; closePanels(); if (!open) guide.visibility = View.VISIBLE }
+        rails = listOf(rail(tools.values + size + colors), rail(modes.values + actions.values + info))
+
+        pad = PadView(this).apply {
+            send = link::send
+            onSize = link::setPadSize
+            onPen = { down ->
+                if (down) sizePanel.visibility = View.GONE
+                // the buttons step back while you write
+                for (r in rails) r.animate().alpha(if (down) 0.25f else 1f).setStartDelay(if (down) 0 else 700).setDuration(200).start()
+            }
+        }
+
+        title = TextView(this).apply { textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
+        body = TextView(this).apply { textSize = 15f; setTextColor(Color.LTGRAY); gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(20)) }
+        scan = pill("Scan QR Code") { startScan() }
+        picker = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            isClickable = true
+            setBackgroundColor(Color.BLACK)
+            setPadding(dp(24), dp(20), dp(24), 0)
+            visibility = View.GONE
+        }
+        sizePanel = makeSizePanel()
+        guide = makeGuide()
+        message = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            setBackgroundColor(Color.BLACK)
+            addView(title)
+            addView(body)
+            addView(scan, LinearLayout.LayoutParams(WRAP, dp(48)))
+        }
+
+        setContentView(LinearLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(rails[0], LinearLayout.LayoutParams(dp(56), FILL))
+            addView(FrameLayout(context).apply { 
+                addView(pad)
+                addView(sizePanel, FrameLayout.LayoutParams(dp(300), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(12) })
+                addView(picker)
+                addView(guide)
+                addView(message)
+            }, LinearLayout.LayoutParams(0, FILL, 1f))
+            addView(rails[1], LinearLayout.LayoutParams(dp(56), FILL))
+            setOnApplyWindowInsetsListener { v, insets ->
+                val i = insets.getInsets(WindowInsets.Type.displayCutout())
+                v.setPadding(i.left, i.top, i.right, i.bottom)
+                insets
+            }
+        })
+        window.insetsController?.apply {
+            systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsets.Type.systemBars())
+        }
+    }
+
+    override fun onStart() { super.onStart(); link.start() }
+    override fun onStop() { link.stop(); super.onStop() }
+
+    /** S Pen button and flicks in the air, see res/xml/air_actions.xml. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val s = state
+        if (keyCode !in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F7 || s == null) return super.onKeyDown(keyCode, event)
+        // Near the screen the button already erases or right-clicks: don't also act on it here.
+        if (event.repeatCount > 0 || SystemClock.uptimeMillis() - pad.lastPen < 700) return true
+        link.send("c " + when (keyCode) {
+            KeyEvent.KEYCODE_F1 -> "tool " + if (s.getString("tool") == "eraser") inkTool else "eraser"
+            KeyEvent.KEYCODE_F2 -> "undo"
+            KeyEvent.KEYCODE_F3 -> "prev"
+            KeyEvent.KEYCODE_F4 -> "next"
+            KeyEvent.KEYCODE_F5 -> "color ${(s.getInt("color") + 1) % colors.size}"
+            KeyEvent.KEYCODE_F6 -> if (s.getString("mode") == "page") "mode screen $lastScreen" else "mode page"
+            else -> "clear"
+        })
+        return true
+    }
+
+    // Connection
+
+    private fun show(s: LinkStatus) {
+        val on = s is LinkStatus.Connected
+        for (r in rails) r.visibility = if (on) View.VISIBLE else View.INVISIBLE
+        if (s is LinkStatus.Connected) { stopScan(); render(s.state); showGuideOnce() } else closePanels()
+        message.visibility = if (on) View.GONE else View.VISIBLE
+        if (message.findViewById<View>(R.id.scanner) != null) return // keep scanning
+        when (s) {
+            is LinkStatus.Unpaired -> say("Pair with your Mac", "Open PhonePen on the Mac and scan the code it shows.\nBoth must be on the same Wi-Fi.")
+            is LinkStatus.Searching -> say("Looking for your Mac", "Open PhonePen on the Mac, on the same Wi-Fi.")
+            is LinkStatus.Busy -> say("Another phone is connected", "Close PhonePen on the other phone.")
+            is LinkStatus.Connected -> {}
+        }
+    }
+
+    private fun say(t: String, b: String) { title.text = t; body.text = b }
+
+    private fun startScan() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            return requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
+        }
+        if (message.findViewById<View>(R.id.scanner) != null) return stopScan()
+        say("Point at the code on your Mac", "")
+        body.visibility = View.GONE
+        scan.text = "Cancel"
+        val view = ScannerView(this, onText = { text ->
+            if (message.findViewById<View>(R.id.scanner) == null) return@ScannerView // a late frame
+            if (link.pair(text)) { stopScan(); say("Connecting…", "") } else title.text = "That isn't PhonePen's code"
+        }, onError = { stopScan(); say("The camera didn't start", "Close other apps that use the camera and try again.") })
+        view.id = R.id.scanner
+        val height = (pad.height * 0.6f).toInt()
+        message.addView(view, 1, LinearLayout.LayoutParams(height * 16 / 9, height).apply { setMargins(0, dp(12), 0, dp(12)) })
+    }
+
+    private fun stopScan() {
+        message.findViewById<View>(R.id.scanner)?.let(message::removeView)
+        body.visibility = View.VISIBLE
+        scan.text = "Scan QR Code"
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) startScan()
+        else say("PhonePen needs the camera", "Only to scan your Mac's code. Allow it in Settings > Apps > PhonePen > Permissions.")
+    }
+
+    // Choosing what to draw on
+
+    private fun togglePicker(mode: String) {
+        val open = pickerMode == mode
+        closePanels()
+        if (open) return
+        pickerMode = mode
+        link.send("c targets") // the list may be old
+        fillPicker()
+    }
+
+    private fun closePanels() {
+        pickerMode = null
+        for (v in listOf(picker, sizePanel, guide)) v.visibility = View.GONE
+    }
+
+    private fun fillPicker() {
+        val mode = pickerMode ?: return
+        val s = state ?: return
+        picker.removeAllViews()
+        picker.addView(TextView(this).apply {
+            text = if (mode == "screen") "Draw on" else "Move the mouse on"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+        })
+        val grid = GridLayout(this).apply { columnCount = 3 }
+        val all = s.getJSONArray("targets").let { a -> List(a.length()) { a.getJSONObject(it) } }
+        val firstApp = all.firstOrNull { it.getBoolean("app") }
+        for (t in all.sortedBy { it.getBoolean("app") }) {
+            val id = t.getString("id")
+            val on = s.getString("mode") == mode && s.getString("target") == id
+            grid.addView(Button(this).apply {
+                tag = id
+                text = t.getString("name")
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                setPadding(dp(14), 0, dp(10), 0)
+                compoundDrawablePadding = dp(12)
+                setIcon(this, if (t.getBoolean("app")) appIcons[id]?.let { BitmapDrawable(resources, it) } else getDrawable(R.drawable.ic_screen))
+                isAllCaps = false
+                isSelected = on
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                textSize = 15f
+                setTextColor(if (on) ACCENT else Color.WHITE)
+                val fill = round(if (t.getBoolean("app")) Color.rgb(28, 28, 31) else Color.rgb(28, 38, 54), dp(16).toFloat())
+                if (on) fill.setStroke(dp(2), ACCENT)
+                background = RippleDrawable(ColorStateList.valueOf(Color.DKGRAY), fill, null)
+                stateListAnimator = null
+                setOnClickListener { link.send("c mode $mode $id"); closePanels() }
+            }, GridLayout.LayoutParams().apply {
+                width = dp(200)
+                height = dp(64)
+                setMargins(dp(6), dp(6), dp(6), dp(6))
+                rowSpec = GridLayout.spec(GridLayout.UNDEFINED, GridLayout.TOP) // by default boxes line up by their text
+                if (t === firstApp) columnSpec = GridLayout.spec(0) // apps start on a new row
+            })
+        }
+        picker.addView(ScrollView(this).apply { addView(grid) }, LinearLayout.LayoutParams(WRAP, 0, 1f).apply { topMargin = dp(10) })
+        picker.visibility = View.VISIBLE
+    }
+
+    private fun setIcon(b: Button, icon: Drawable?) {
+        icon?.setBounds(0, 0, dp(32), dp(32))
+        b.setCompoundDrawablesRelative(icon, null, null, null)
+    }
+
+    /** Icons arrive one by one after the list. */
+    private fun showIcon(id: String, icon: Bitmap) {
+        appIcons[id] = icon
+        picker.findViewWithTag<Button>(id)?.let { setIcon(it, BitmapDrawable(resources, icon)) }
+    }
+
+    // Thickness and guide
+
+    private fun makeSizePanel(): LinearLayout {
+        preview = StrokePreview(this)
+        slider = SeekBar(this).apply {
+            max = 10
+            contentDescription = "Thickness"
+            thumbTintList = ColorStateList.valueOf(ACCENT)
+            progressTintList = ColorStateList.valueOf(ACCENT)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(b: SeekBar, value: Int, byUser: Boolean) { if (byUser) link.send("c size $value") }
+                override fun onStartTrackingTouch(b: SeekBar) {}
+                override fun onStopTrackingTouch(b: SeekBar) {}
+            })
+        }
+        fun step(label: String, name: String, by: Int) = Button(this).apply {
+            text = label
+            contentDescription = name
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            background = RippleDrawable(ColorStateList.valueOf(Color.DKGRAY), round(Color.rgb(50, 50, 55), dp(14).toFloat()), null)
+            stateListAnimator = null
+            setPadding(0, 0, 0, 0)
+            setOnClickListener { link.send("c size ${(slider.progress + by).coerceIn(0, 10)}") }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            background = round(Color.rgb(28, 28, 31), dp(20).toFloat())
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            visibility = View.GONE
+            addView(TextView(context).apply { text = "Thickness"; textSize = 16f; setTextColor(Color.WHITE) })
+            addView(FrameLayout(context).apply {
+                background = round(Color.WHITE, dp(12).toFloat())
+                clipToOutline = true
+                addView(preview)
+            }, LinearLayout.LayoutParams(FILL, dp(90)).apply { setMargins(0, dp(10), 0, dp(12)) })
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(step("\u2212", "Thinner", -1), LinearLayout.LayoutParams(dp(48), dp(48)))
+                addView(slider, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(step("+", "Thicker", 1), LinearLayout.LayoutParams(dp(48), dp(48)))
+            })
+        }
+    }
+
+    private fun makeGuide(): View {
+        fun column(title: String, vararg rows: Triple<Int, String, String>) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, dp(10), 0)
+            addView(TextView(context).apply { text = title; textSize = 17f; setTextColor(ACCENT); setPadding(0, 0, 0, dp(6)) })
+            for ((image, name, does) in rows) addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(3), 0, dp(3))
+                if (image != 0) addView(ImageView(context).apply { setImageResource(image) }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(12) })
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(context).apply { text = name; textSize = 14f; setTextColor(Color.WHITE) })
+                    addView(TextView(context).apply { text = does; textSize = 13f; setTextColor(Color.LTGRAY) })
+                }, LinearLayout.LayoutParams(0, WRAP, 1f))
+            })
+        }
+        val columns = listOf(
+            column("Pen on the screen",
+                Triple(0, "Write", "Look at the Mac: this screen stays black. Fingers and palm are ignored."),
+                Triple(0, "Hold it just above", "A dot on the Mac shows where the pen is."),
+                Triple(0, "Hold the pen button and write", "Erases. In Mouse mode it right-clicks."),
+                Triple(0, "Tap the buttons with the pen", "Fingers don't work while the pen is close."),
+                Triple(0, "Private", "Nothing you write leaves your own network. phonepen.thethirdsourcers.com/privacy")),
+            column("Pen in the air",
+                Triple(0, "Turn this on once", "Settings > Advanced features > S Pen > Air actions > App actions > PhonePen"),
+                Triple(0, "Press the button", "Pen or eraser"),
+                Triple(0, "Press twice", "Undo"),
+                Triple(0, "Hold and flick left or right", "Previous or next page"),
+                Triple(0, "Hold and flick up", "Next colour"),
+                Triple(0, "Hold and flick down", "Notes or draw on Mac screen"),
+                Triple(0, "Hold and draw a circle", "Clear the page")),
+            column("Buttons",
+                Triple(R.drawable.ic_pen, "Pen, highlighter, eraser", "The dot below them sets the thickness."),
+                Triple(R.drawable.ic_page, "Notes", "Write on pages. Saved on the Mac."),
+                Triple(R.drawable.ic_screen, "Draw on Mac screen", "Choose a screen or an open app."),
+                Triple(R.drawable.ic_mouse, "Mouse", "The pen moves the Mac's mouse."),
+                Triple(R.drawable.ic_undo, "Undo and redo", "Clear can be undone too."),
+                Triple(R.drawable.ic_next, "Pages", "Next on the last page adds a new one.")),
+        )
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            isClickable = true
+            setBackgroundColor(Color.BLACK)
+            setPadding(dp(16), dp(10), dp(16), dp(8))
+            visibility = View.GONE
+            addView(ScrollView(context).apply {
+                isScrollbarFadingEnabled = false // shows that there is more
+                addView(LinearLayout(context).apply { for (c in columns) addView(c, LinearLayout.LayoutParams(0, WRAP, 1f)) })
+            }, LinearLayout.LayoutParams(FILL, 0, 1f))
+            addView(pill("Got it") { closePanels() }, LinearLayout.LayoutParams(WRAP, dp(48)).apply { topMargin = dp(4) })
+        }
+    }
+
+    private fun showGuideOnce() {
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (prefs.getBoolean("guideShown", false)) return
+        prefs.edit().putBoolean("guideShown", true).apply()
+        guide.visibility = View.VISIBLE
+    }
+
+    // Buttons
+
+    private fun render(s: JSONObject) {
+        state = s
+        fillPicker()
+        val tool = s.getString("tool")
+        val mode = s.getString("mode")
+        if (tool != "eraser") inkTool = tool
+        if (mode == "screen") lastScreen = s.getString("target")
+        for ((name, b) in tools) select(b, name == tool)
+        for ((name, b) in modes) select(b, name == mode)
+        val palette = s.getJSONArray("colors")
+        colors.forEachIndexed { i, b ->
+            val on = tool != "eraser" && i == s.getInt("color")
+            b.isSelected = on
+            b.setImageDrawable(round(Color.parseColor("#" + palette.getString(i)), 100f).apply {
+                setSize(dp(if (on) 26 else 20), dp(if (on) 26 else 20))
+                setStroke(dp(2), if (on) Color.WHITE else Color.rgb(90, 90, 95))
+            })
+        }
+        val dot = dp(5 + 2 * s.getInt("size"))
+        size.setImageDrawable(round(Color.WHITE, 100f).apply { setSize(dot, dot) })
+        if (!slider.isPressed) slider.progress = s.getInt("size")
+        val ink = if (tool == "eraser") Color.LTGRAY else Color.parseColor("#" + palette.getString(s.getInt("color")))
+        preview.show(s.getDouble("width").toFloat(), if (tool == "highlighter") ink and 0xFFFFFF or 0x66000000 else ink)
+        if (mode == "mouse") sizePanel.visibility = View.GONE
+        for (name in listOf("undo", "redo", "prev", "next")) enable(actions.getValue(name), s.getBoolean(name))
+        for (b in tools.values + colors + size + actions.getValue("clear")) enable(b, mode != "mouse")
+        pad.aspect = s.getDouble("aspect").toFloat()
+    }
+
+    private fun select(b: ImageButton, on: Boolean) {
+        b.isSelected = on
+        b.imageTintList = ColorStateList.valueOf(if (on) ACCENT else Color.LTGRAY)
+        (b.background as RippleDrawable).getDrawable(0).alpha = if (on) 255 else 0
+    }
+
+    private fun enable(b: ImageButton, on: Boolean) { b.isEnabled = on; b.alpha = if (on) 1f else 0.3f }
+
+    private fun rail(buttons: Collection<View>) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(4), dp(8), dp(4), dp(8))
+        for (b in buttons) addView(b, LinearLayout.LayoutParams(FILL, 0, 1f).apply { setMargins(0, dp(1), 0, dp(1)) })
+    }
+
+    private fun pill(label: String, action: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(Color.BLACK)
+        background = RippleDrawable(ColorStateList.valueOf(Color.LTGRAY), round(ACCENT, dp(24).toFloat()), null)
+        setPadding(dp(32), 0, dp(32), 0)
+        setOnClickListener { action() }
+    }
+
+    private fun icon(image: Int, name: String, command: String?, action: () -> Unit = {}) = ImageButton(this).apply {
+        if (image != 0) { setImageResource(image); imageTintList = ColorStateList.valueOf(Color.LTGRAY) }
+        contentDescription = name
+        tooltipText = name
+        scaleType = ImageView.ScaleType.CENTER
+        val fill = round(Color.rgb(28, 38, 54), dp(14).toFloat()).apply { alpha = 0 }
+        background = RippleDrawable(ColorStateList.valueOf(Color.DKGRAY), fill, round(Color.WHITE, dp(14).toFloat()))
+        setOnClickListener { if (command != null) link.send("c $command"); action() }
+    }
+
+    private fun round(color: Int, radius: Float) = GradientDrawable().apply { setColor(color); cornerRadius = radius }
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+}

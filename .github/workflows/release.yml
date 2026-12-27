@@ -1,0 +1,94 @@
+name: Release
+
+# Push a tag that matches the VERSION file: git tag v1.0.0 && git push origin v1.0.0
+# Publishes the Mac app and the Android APK on GitHub. The bundle for Google Play is an artifact of the run.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag matches VERSION and the changelog
+        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)" && grep -qx "## $(cat VERSION)" CHANGELOG.md
+      # The same certificate every time: macOS ties the Accessibility permission to it
+      - name: Import the signing certificate
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/release.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/release.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/release.p12"
+      - name: Build
+        env:
+          ARCHS: arm64 x86_64
+          SIGN_ID: PhonePen Release
+        run: |
+          mac/build.sh
+          codesign --verify --strict mac/build/PhonePen.app
+          codesign -dvv mac/build/PhonePen.app 2>&1 | grep -x "Authority=PhonePen Release"
+          mkdir -p dmg out
+          ditto mac/build/PhonePen.app dmg/PhonePen.app
+          ln -s /Applications dmg/Applications
+          hdiutil create -quiet -volname PhonePen -srcfolder dmg -format UDZO out/PhonePen-macos.dmg
+      - uses: actions/upload-artifact@v7
+        with: { name: mac, path: out/, if-no-files-found: error }
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - name: Build
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=phonepen\n' "$RUNNER_TEMP/upload.jks" "$PASSWORD" > android/keystore.properties
+          (cd android && ./gradlew :app:assembleRelease :app:bundleRelease)
+          mkdir out play
+          cp android/app/build/outputs/apk/release/app-release.apk out/PhonePen-android.apk
+          cp android/app/build/outputs/bundle/release/app-release.aab play/PhonePen-play.aab
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify out/PhonePen-android.apk
+      - uses: actions/upload-artifact@v7
+        with: { name: android, path: out/, if-no-files-found: error }
+      - uses: actions/upload-artifact@v7
+        with: { name: google-play, path: play/, if-no-files-found: error }
+
+  publish:
+    needs: [mac, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write # signed proof that the files came from this workflow
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: mac, path: out }
+      - uses: actions/download-artifact@v8
+        with: { name: android, path: out }
+      - uses: actions/attest-build-provenance@v4
+        with: { subject-path: out/* }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > notes.md
+          (cd out && sha256sum -- * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "PhonePen ${GITHUB_REF_NAME#v}" --notes-file notes.md out/*
