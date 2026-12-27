@@ -1,19 +1,19 @@
 # PhonePen on Google Play
 
-Account: Third Sourcers (organization). Package `com.thethirdsourcers.phonepen`, free, category Productivity, all countries.
+Account: Third Sourcers (organization). App ID 4975940214123339454. Package `com.thethirdsourcers.phonepen`, free, category Productivity, all countries.
 
 ## Listing
 
 **Name:** PhonePen
 
-**Short description:** Use your S Pen phone as a pen tablet for your Mac. Free, no ads, no account.
+**Short description:** Write on your S Pen phone and see it live on your Mac, on your own Wi-Fi.
 
 **Full description:**
 
 ```
 PhonePen turns your Galaxy phone and its S Pen into a pen tablet for your Mac. Write on the phone and see the ink live on the Mac.
 
-You need the free PhonePen app for Mac (macOS 14 or later) from phonepen.thethirdsourcers.com. The phone must have a pen, such as the Galaxy S Ultra's S Pen, and be on the same Wi-Fi as the Mac.
+You need the free PhonePen app for Mac (macOS 14 or later) from phonepen.thethirdsourcers.workers.dev. The phone must have a pen, such as the Galaxy S Ultra's S Pen, and be on the same Wi-Fi as the Mac.
 
 NOTES
 • Pen, highlighter and eraser, with adjustable thickness and pressure
@@ -51,13 +51,15 @@ the Mac app; the handwriting on the page is a generated sample.
 
 | Form | Answer |
 |---|---|
-| Privacy policy | https://phonepen.thethirdsourcers.com/privacy |
-| App access | No sign-in, but it needs the Mac app. Instructions: download PhonePen for Mac from https://github.com/thethirdsourcers/phonepen/releases/latest, open it, scan its QR code with the phone on the same Wi-Fi. |
+| Privacy policy | https://phonepen.thethirdsourcers.workers.dev/privacy (change to phonepen.thethirdsourcers.com once that domain works) |
+| Sign-in details | Yes, restricted: Google counts QR codes and a second device. No account. Instructions: download PhonePen for Mac from https://github.com/thethirdsourcers/phonepen/releases/latest, open it, scan its QR code with the phone on the same Wi-Fi. |
 | Ads | No |
-| Content rating | Utility / Productivity; every question: No |
+| Content rating | All other app types; every question: No. Result: Everyone / All ages |
 | Target audience | 13 and over |
 | Data safety | No data collected or shared. Pen input goes only to the user's own paired Mac, end-to-end encrypted, on the local network. |
 | Advertising ID | No |
+| Trader status | Same as the account (trader) |
+| AI label on images | Yes, all six |
 | News, government, financial, health | No |
 
 Permissions: internet (to reach the Mac on the local network) and camera (to read the QR code).

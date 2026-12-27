@@ -2,7 +2,7 @@
 
 Use a Galaxy phone with an S Pen as a pen tablet for the Mac. The phone stays black, the ink is on the Mac.
 
-**[phonepen.thethirdsourcers.com](https://phonepen.thethirdsourcers.com)** · [Download](https://github.com/thethirdsourcers/phonepen/releases/latest) · [Privacy](https://phonepen.thethirdsourcers.com/privacy)
+**[phonepen.thethirdsourcers.workers.dev](https://phonepen.thethirdsourcers.workers.dev)** · [Download](https://github.com/thethirdsourcers/phonepen/releases/latest) · [Privacy](https://phonepen.thethirdsourcers.workers.dev/privacy)
 
 ![PhonePen on a phone and on a Mac](docs/play-store/images/phone-1.png)
 
