@@ -90,5 +90,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > notes.md
+          printf '\n**Mac, first launch:** macOS blocks it because the app is not notarized by Apple. Open it once, then System Settings > Privacy & Security > Open Anyway. Needs macOS 14 or later.\n' >> notes.md
           (cd out && sha256sum -- * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "PhonePen ${GITHUB_REF_NAME#v}" --notes-file notes.md out/*
