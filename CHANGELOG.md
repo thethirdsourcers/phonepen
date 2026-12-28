@@ -8,8 +8,8 @@
 - **Signal bars** on the phone and the computer show how good the connection between them is right now.
 - **Kinder to the battery:** the phone's screen may turn off when no computer is connected, or after ten minutes without the pen.
 - **All apps tell you when a new version is out.** They only tell: you download it yourself.
-- **Safer:** a scanned code goes only to the computer it came from, and changes every 5 minutes. Other devices on the Wi-Fi can no longer
-  keep your phone from connecting. Broken messages end the connection instead of the app.
+- **Safer:** a scanned code goes only to the computer it came from, and changes every 5 minutes. Strangers' connections no longer
+  use up the computer's places for phones, and the phone gives up on a silent computer after 5 seconds. Broken messages end the connection instead of the app.
 - Delete Page deletes the page you confirmed, even if the phone turned the page meanwhile.
 - The phone app says "computer" where it said "Mac".
 - The Windows and Linux apps still haven't been tried with a real pen.

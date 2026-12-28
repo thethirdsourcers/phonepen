@@ -89,7 +89,7 @@ void App::checkForUpdates(bool byUser) {
     nextCheck = std::chrono::steady_clock::now() + std::chrono::hours(24);
     if (checker.joinable()) checker.join(); // it has posted its answer, so it's done
     checker = std::thread([this] {
-        const auto text = desktop.fetch("https://phonepen.thethirdsourcers.com/version.json", stopping);
+        const auto text = fetch(versionsURL, stopping);
         if (stopping) return;
         desktop.post([this, text] {
             const auto found = nlohmann::json::parse(text.value_or(""), nullptr, false);

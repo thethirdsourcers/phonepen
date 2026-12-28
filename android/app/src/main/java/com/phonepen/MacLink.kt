@@ -78,7 +78,8 @@ class MacLink(
         if (f.size != 4 || f[0] != "PHONEPEN1") return false
         try { if (Base64.decode(f[1], Base64.NO_WRAP).size != SecureChannel.POINT) return false } catch (_: IllegalArgumentException) { return false }
         paired = paired + f[1]
-        prefs.edit().putString("secret", f[2]).putString("secretFor", f[1]).putString("addresses", f[3]).apply()
+        prefs.edit().putString("secret", f[2]).putString("secretFor", f[1]).putString("addresses", f[3])
+            .putLong("secretUntil", System.currentTimeMillis() + 5 * 60_000).apply() // by then the computer has replaced it
         return true
     }
 
@@ -146,7 +147,7 @@ class MacLink(
         if (reply[1] !in paired) return@use // someone else's Mac
         // A code just scanned is for one computer: another paired one must not get its secret.
         val secretFor = prefs.getString("secretFor", null) // versions before 1.2.0 didn't keep it
-        val secret = if (secretFor == null) null else prefs.getString("secret", null)
+        val secret = if (secretFor == null || System.currentTimeMillis() > prefs.getLong("secretUntil", 0)) null else prefs.getString("secret", null)
         if (secret != null && reply[1] != secretFor) return@use
         val channel = SecureChannel(keys, Base64.decode(reply[1], Base64.NO_WRAP), nonce, Base64.decode(reply[2], Base64.NO_WRAP))
 

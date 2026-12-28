@@ -34,6 +34,7 @@ def ink(p, box=None):
     p = p.crop(box) if box else p
     return sum(n for n, (r, g, b) in p.convert("RGB").getcolors(1 << 24) if abs(r - 0x2E) + abs(g - 0x9E) + abs(b - 0x44) < 30)
 
+print("update check:", subprocess.run([app, "--updates"], capture_output=True, text=True).stdout)  # no assert: the website may be down
 editor = subprocess.Popen(["notepad.exe"])
 time.sleep(3)
 green = ink(picture("0-before"))

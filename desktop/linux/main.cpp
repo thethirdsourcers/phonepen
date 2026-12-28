@@ -446,27 +446,6 @@ struct LinuxDesktop final : Desktop {
         return int(std::lround(c.red * 255)) << 16 | int(std::lround(c.green * 255)) << 8 | int(std::lround(c.blue * 255));
     }
     void openLink(const std::string& url) override { gtk_show_uri_on_window(GTK_WINDOW(window), url.c_str(), GDK_CURRENT_TIME, nullptr); }
-    std::optional<std::string> fetch(const std::string& url, const std::atomic<bool>& stop) override {
-        CURL* c = curl_easy_init();
-        if (!c) return {};
-        std::string out;
-        curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-        curl_easy_setopt(c, CURLOPT_USERAGENT, "PhonePen");
-        curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
-        curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(c, CURLOPT_TIMEOUT, 8L);
-        curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
-        curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, +[](char* p, size_t, size_t n, void* to) -> size_t {
-            auto& s = *static_cast<std::string*>(to);
-            return s.size() + n > 65536 ? 0 : (s.append(p, n), n);
-        });
-        curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-        curl_easy_setopt(c, CURLOPT_XFERINFODATA, &stop);
-        curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, +[](void* stop, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int { return *static_cast<const std::atomic<bool>*>(stop); });
-        const bool ok = curl_easy_perform(c) == CURLE_OK;
-        curl_easy_cleanup(c);
-        return ok ? std::optional(out) : std::nullopt;
-    }
 
     // Menus
 
@@ -614,9 +593,32 @@ struct Advert {
 
 } // namespace
 
+std::optional<std::string> pp::fetch(const std::string& url, const std::atomic<bool>& stop) {
+    CURL* c = curl_easy_init();
+    if (!c) return {};
+    std::string out;
+    curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "PhonePen");
+    curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 8L);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, +[](char* p, size_t, size_t n, void* to) -> size_t {
+        auto& s = *static_cast<std::string*>(to);
+        return s.size() + n > 65536 ? 0 : (s.append(p, n), n);
+    });
+    curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(c, CURLOPT_XFERINFODATA, &stop);
+    curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, +[](void* stop, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int { return *static_cast<const std::atomic<bool>*>(stop); });
+    const bool ok = curl_easy_perform(c) == CURLE_OK;
+    curl_easy_cleanup(c);
+    return ok ? std::optional(out) : std::nullopt;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--selfcheck")) { selfCheck(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "--version")) { std::puts(PHONEPEN_VERSION); return 0; }
+    if (argc > 1 && !std::strcmp(argv[1], "--updates")) { std::atomic<bool> stop = false; std::puts(fetch(versionsURL, stop).value_or("no answer").c_str()); return 0; } // prints what the update check gets
     gdk_set_allowed_backends("x11");
     g_set_prgname("phonepen");
     g_set_application_name("PhonePen");

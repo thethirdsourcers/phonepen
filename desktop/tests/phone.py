@@ -137,7 +137,7 @@ def pair(code):
     new.send("c undo")
     assert new.read() and len(new.shown) == 5
     new.send("c rgb 12AB9F"); new.read(); assert new.state["colors"][new.state["color"]] == "12AB9F", new.state
-    new.send("c color 0", "c mode mouse"); new.read(); assert new.shown == []
+    new.send("c color 3", "c mode mouse"); new.read(); assert new.shown == []
     new.send("c mode page"); new.read(); assert len(new.shown) == 5
     new.send("c delete another-page"); new.read(); assert len(new.shown) == 5
     seen = len(new.pongs)

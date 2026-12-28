@@ -10,6 +10,7 @@ trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 phone() { python3 "$here/phone.py" "$@"; }
 picture() { import -window root "$out/$1.png"; }
 
+echo "update check: $("$app" --updates)" # no check: the website may be down
 Xvfb :97 -screen 0 1600x1000x24 +extension Composite >/dev/null 2>&1 &
 sleep 1
 openbox 2>/dev/null &

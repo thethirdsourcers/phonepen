@@ -22,9 +22,11 @@ struct Desktop : System {
     virtual void post(std::function<void()>) = 0;
     virtual std::optional<int> pickColor(int rgb) = 0; // nothing if cancelled
     virtual void openLink(const std::string& url) = 0;
-    /// Waits for the answer; called on a thread of its own. Nothing if it can't be reached, or `stop` turns true.
-    virtual std::optional<std::string> fetch(const std::string& url, const std::atomic<bool>& stop) = 0;
 };
+
+inline constexpr const char* versionsURL = "https://phonepen.thethirdsourcers.com/version.json";
+/// Each system's own. Waits for the answer: call it on a thread of its own. Nothing if it can't be reached, or `stop` turns true.
+std::optional<std::string> fetch(const std::string& url, const std::atomic<bool>& stop);
 
 /// 1.10.0 is newer than 1.9.2. Anything that isn't a version never is.
 bool newer(std::string_view a, std::string_view b);

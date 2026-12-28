@@ -198,7 +198,7 @@ class MainActivity : Activity() {
         if (on) used = SystemClock.uptimeMillis() else { signal.ms = 0; pad.keepScreenOn = false }
         message.removeCallbacks(turnUpright)
         if (on) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        else message.postDelayed(turnUpright, if (state == null) 0 else 3000) // a short drop shouldn't turn the page you're writing on
+        else message.postDelayed(turnUpright, if (s is LinkStatus.Unpaired) 0 else 2000) // finding the computer again is quick: don't turn back and forth
         if (message.findViewById<View>(R.id.scanner) != null) return // keep scanning
         when (s) {
             is LinkStatus.Unpaired -> say("Pair with your computer", "Open PhonePen on the computer and scan the code it shows.\nBoth must be on the same Wi-Fi.")
