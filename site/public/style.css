@@ -32,6 +32,7 @@ code { font:14px ui-monospace, Menlo, monospace; background:#1d2027; padding:2px
 .uses p { color:var(--muted); margin:0; } .uses .more { color:var(--blue); margin-top:12px; }
 .guide { max-width:760px; } .guide h1 { font-size:clamp(34px,5vw,52px); margin-top:40px; } .guide h2 { font-size:27px; margin:44px 0 10px; }
 .guide li { margin:8px 0; } .guide .uses { grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); }
+.date { color:var(--muted); font-size:15px; margin:22px 0 0; }
 .scroll { overflow-x:auto; } table { border-collapse:collapse; width:100%; margin-top:22px; }
 th, td { text-align:left; vertical-align:top; padding:13px 14px 13px 0; border-bottom:1px solid var(--line); } td { color:var(--muted); } th { font-weight:600; }
 details { border-bottom:1px solid var(--line); padding:16px 0; } summary { cursor:pointer; font-weight:600; font-size:18px; } details p { color:var(--muted); margin:10px 0 0; max-width:44em; }
