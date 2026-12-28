@@ -7,6 +7,7 @@
 #include <avahi-glib/glib-watch.h>
 #include <cmath>
 #include <cstring>
+#include <curl/curl.h>
 #include <fcntl.h>
 #include <gdk/gdkx.h>
 #include <glib-unix.h>
@@ -432,6 +433,20 @@ struct LinuxDesktop final : Desktop {
                         new std::function<void()>(std::move(f)), +[](gpointer p) { delete static_cast<std::function<void()>*>(p); });
     }
 
+    std::optional<int> pickColor(int now) override {
+        GtkWidget* d = gtk_color_chooser_dialog_new("Any Colour", GTK_WINDOW(window));
+        auto* chooser = GTK_COLOR_CHOOSER(d);
+        gtk_color_chooser_set_use_alpha(chooser, FALSE);
+        GdkRGBA c{(now >> 16 & 255) / 255.0, (now >> 8 & 255) / 255.0, (now & 255) / 255.0, 1};
+        gtk_color_chooser_set_rgba(chooser, &c);
+        const bool yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
+        gtk_color_chooser_get_rgba(chooser, &c);
+        gtk_widget_destroy(d);
+        if (!yes) return {};
+        return int(std::lround(c.red * 255)) << 16 | int(std::lround(c.green * 255)) << 8 | int(std::lround(c.blue * 255));
+    }
+    void openLink(const std::string& url) override { gtk_show_uri_on_window(GTK_WINDOW(window), url.c_str(), GDK_CURRENT_TIME, nullptr); }
+
     // Menus
 
     void fill(GtkWidget* menu, const std::vector<MenuItem>& items) {
@@ -578,9 +593,32 @@ struct Advert {
 
 } // namespace
 
+std::optional<std::string> pp::fetch(const std::string& url, const std::atomic<bool>& stop) {
+    CURL* c = curl_easy_init();
+    if (!c) return {};
+    std::string out;
+    curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "PhonePen");
+    curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 8L);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, +[](char* p, size_t, size_t n, void* to) -> size_t {
+        auto& s = *static_cast<std::string*>(to);
+        return s.size() + n > 65536 ? 0 : (s.append(p, n), n);
+    });
+    curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(c, CURLOPT_XFERINFODATA, &stop);
+    curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, +[](void* stop, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int { return *static_cast<const std::atomic<bool>*>(stop); });
+    const bool ok = curl_easy_perform(c) == CURLE_OK;
+    curl_easy_cleanup(c);
+    return ok ? std::optional(out) : std::nullopt;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--selfcheck")) { selfCheck(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "--version")) { std::puts(PHONEPEN_VERSION); return 0; }
+    if (argc > 1 && !std::strcmp(argv[1], "--updates")) { std::atomic<bool> stop = false; std::puts(fetch(versionsURL, stop).value_or("no answer").c_str()); return 0; } // prints what the update check gets
     gdk_set_allowed_backends("x11");
     g_set_prgname("phonepen");
     g_set_application_name("PhonePen");

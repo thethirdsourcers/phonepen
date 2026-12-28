@@ -1,6 +1,6 @@
 # PhonePen
 
-Stop writing with a mouse. Use a Galaxy phone with an S Pen as a pen tablet for Mac, Windows or Linux. The phone stays black, the ink is on the computer.
+Stop writing with a mouse. Use a Galaxy phone with an S Pen as a pen tablet for Mac, Windows or Linux. What you write shows on both.
 
 **[phonepen.thethirdsourcers.com](https://phonepen.thethirdsourcers.com)** · [Download](https://github.com/thethirdsourcers/phonepen/releases/latest) · [Privacy](https://phonepen.thethirdsourcers.com/privacy)
 
@@ -16,7 +16,7 @@ Stop writing with a mouse. Use a Galaxy phone with an S Pen as a pen tablet for 
   then `sudo apt install ./PhonePen-linux-amd64.deb`. For Mouse mode on Wayland, log out and in once.
 - **Phone** (Android 11+): [PhonePen-android.apk](https://github.com/thethirdsourcers/phonepen/releases/latest/download/PhonePen-android.apk).
 
-Windows and Linux are new in 1.1.0 and haven't been tried with a real pen yet. Their limits are in [desktop/README.md](desktop/README.md).
+The Windows and Linux apps haven't been tried with a real pen yet. Their limits are in [desktop/README.md](desktop/README.md).
 
 ## Use
 
@@ -28,10 +28,12 @@ Written for the Mac; Windows and Linux work the same, with Ctrl instead of ⌘ a
 On the phone, tap the screen or mouse button to choose what the pen covers: a display, or one open app's window.
 In those modes the Mac app has no window or Dock icon, only its logo in the menu bar (blue while active).
 
+The signal bars on the phone and in the Mac app show how fast the connection is, with the time there and back in milliseconds.
+
 Hold the pen just above the phone to see where it is on the Mac. Only the pen draws; fingers and palm are ignored.
 Tap the buttons with the pen: finger taps are ignored while the pen is near the screen.
 Holding the pen button while drawing erases (in Mouse mode it right-clicks).
-The dot below the eraser sets the thickness; pen, highlighter and eraser each keep their own. The info button explains the pen.
+The swatch with the rainbow picks any colour. The dot below the eraser sets the thickness; pen, highlighter and eraser each keep their own. The info button explains the pen.
 
 **S Pen button away from the screen** (Samsung pens with Air actions, up to the S24 Ultra; PhonePen open on the phone). Turn it on once:
 Settings > Advanced features > S Pen > Air actions > App actions > PhonePen. The gestures can be changed there.
@@ -66,12 +68,15 @@ On Windows `%LOCALAPPDATA%\PhonePen`, on Linux `~/.local/share/phonepen`; the ke
 
 "Mac" stands for any computer here and under Protocol.
 
-- Pairing: the QR code holds the Mac's public key, a random one-time secret and the Mac's local addresses. The secret works once and
-  only while the code is on screen. The phone talks only to Macs it has scanned; the Mac refuses phones that haven't.
+- Pairing: the QR code holds the Mac's public key, a random one-time secret and the Mac's local addresses. The secret works once,
+  only while the code is on screen, and is replaced every 5 minutes. The phone sends it only to the Mac whose code it scanned. The phone talks only to Macs it has scanned; the Mac refuses phones that haven't.
 - Everything after the greeting is encrypted and authenticated.
 - The Mac accepts connections from the local network only (`acceptLocalOnly`). USB counts as local.
 - The QR code is read on the phone with ZXing, without Google Play services or internet.
-- Pair a Phone > Forget Paired Phones removes all phones.
+- Pair a Phone > Forget Paired Phones removes all phones, at once.
+- Checking for a new version only reads a number from the website over HTTPS. The apps never download or install anything themselves.
+- What this doesn't protect against: programs already running as you on the same computer (they can read the key file), and someone who
+  steals a device's key can decrypt connections they recorded earlier. The names of the phone and the computer are visible on the network.
 
 ## Protocol
 
@@ -96,9 +101,20 @@ Phone to Mac, one per line, in phone pixels:
 | `u` | pen up |
 | `h X Y` / `h` | hovering / stopped hovering |
 | `c NAME [VALUE]` | button press, see `Model.command` |
+| `i` | send me the ink from now on (1.2.0 and later) |
+| `p ID MS` | ping, once a second, with the time there and back measured last (-1: none yet) |
 
 Mac to phone: the button state as JSON (`PadState` in `mac/Model.swift`), whenever it changes, and once per app
 `{"icon":"<target id>","png":"<base64>"}`.
+
+Phones before 1.2.0 take any other message for the button state and stumble over it, so these go only to a phone that asked:
+
+- `{"pong":ID}` answers a ping at once.
+- After the first `i` on a connection, every change of the ink: `{"ink":"cut","at":N,"drop":N}` removes strokes, `{"ink":"add","at":N,"rgb":N,"highlighter":B,"pts":"<base64>","more":B}`
+  inserts one (`pts`: x, y, width as little-endian 32-bit floats; `more`: the same stroke continues in the next message, as one message holds
+  64 KB), and `{"ink":"show","width":N}` ends the change (`width`: of the page, in the units of `pts`).
+
+New kinds of messages need the same care: only after the phone asked.
 
 ## Build
 
@@ -115,7 +131,9 @@ Without that file every build counts as a new app: the switch in Settings looks 
 
 1. Change `VERSION` and add a `## <version>` section to `CHANGELOG.md`; commit and push.
 2. `git tag v<version> && git push origin v<version>`. GitHub Actions builds and publishes the Mac, Windows and Linux apps and the APK (the Mac app and the APK are signed).
-3. Google Play: download `google-play` from that workflow run and upload it, see [docs/play-store/README.md](docs/play-store/README.md).
+3. When the release has its files, set `latest` in `site/public/version.json` and deploy the site: this is what tells the apps about it.
+   `play` is the version Google Play has; raise it only once it's live there.
+4. Google Play: download `google-play` from that workflow run and upload it, see [docs/play-store/README.md](docs/play-store/README.md).
 
 `site/` is the website, on Cloudflare. A push to `main` that changes it deploys it.
 

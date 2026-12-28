@@ -14,8 +14,6 @@ namespace pp {
 
 namespace {
 
-constexpr int penColors[] = {0x000000, 0xE53935, 0x1E66F5, 0x2E9E44};
-constexpr int highlighterColors[] = {0xFFD60A, 0x7CE38B, 0xFF8AC4, 0x7CC4FF};
 
 template <class E, size_t N> E named(std::string_view s, const char* const (&names)[N], E otherwise) {
     for (size_t i = 0; i < N; i++) if (s == names[i]) return E(i);
@@ -218,8 +216,14 @@ void Model::command(const std::vector<std::string_view>& a) {
     if (what == "tool") tool_ = named(arg, toolNames, tool_);
     else if (what == "color") {
         const auto i = whole(arg);
-        if (!i || *i < 0 || *i > 3) return;
+        if (!i || *i < 0 || *i > 4) return;
         if (tool_ == Tool::highlighter) highlighterColor_ = *i; else { penColor_ = *i; tool_ = Tool::pen; }
+    }
+    else if (what == "rgb") {
+        int v = 0;
+        const auto [end, error] = std::from_chars(arg.data(), arg.data() + arg.size(), v, 16);
+        if (arg.size() != 6 || error != std::errc() || end != arg.data() + arg.size() || v < 0) return;
+        if (tool_ == Tool::highlighter) { highlighterColors_[4] = v; highlighterColor_ = 4; } else { penColors_[4] = v; penColor_ = 4; tool_ = Tool::pen; }
     }
     else if (what == "size") sizes_[int(tool_)] = std::clamp(whole(arg).value_or(size()), 0, 10);
     else if (what == "mode") setMode(named(arg, modeNames, mode_), a.size() > 2 ? a[2] : std::string_view());
@@ -231,7 +235,7 @@ void Model::command(const std::vector<std::string_view>& a) {
     else if (what == "next") { if (canNext()) { if (current_ + 1 == pages_.size()) pages_.push_back(blankPage()); current_++; } }
     else if (what == "new") { if (mode_ == Mode::page) { pages_.insert(pages_.begin() + ptrdiff_t(current_) + 1, blankPage()); current_++; } }
     else if (what == "delete") {
-        if (mode_ != Mode::page) return;
+        if (mode_ != Mode::page || (!arg.empty() && arg != page().id)) return; // the phone may have turned the page since it was confirmed
         undo_.erase(page().id);
         redo_.erase(page().id);
         Page blank = blankPage();
@@ -303,7 +307,7 @@ void Model::eraseTo(Point p) {
     const Point from = std::exchange(erasing_->last, p);
     const double r = eraserRadius();
     const int steps = std::max(int(std::hypot(p.x - from.x, p.y - from.y) / r), 1);
-    std::erase_if(ink(), [&](auto& s) {
+    const auto gone = std::erase_if(ink(), [&](auto& s) {
         for (int i = 1; i <= steps; i++) {
             const double t = double(i) / steps;
             if (s->touches({from.x + (p.x - from.x) * t, from.y + (p.y - from.y) * t}, r)) return true;
@@ -312,6 +316,7 @@ void Model::eraseTo(Point p) {
     });
     dot_ = Dot{p, r * 2, {}};
     redraw();
+    if (gone) changed();
 }
 
 void Model::hover(std::optional<Point> p) {
@@ -322,7 +327,6 @@ void Model::hover(std::optional<Point> p) {
     redraw();
 }
 
-const int* Model::palette() const { return tool_ == Tool::highlighter ? highlighterColors : penColors; }
 double Model::inkWidth(double pressure) const {
     // Each step is the same relative change, so thin sizes are as easy to pick as thick ones.
     return tool_ == Tool::highlighter ? 24 * std::pow(1.2, size()) : (3 + 14 * std::clamp(pressure, 0.0, 1.0)) * 0.4 * std::pow(1.35, size());
@@ -397,9 +401,9 @@ void Model::swapHistory(History& from, History& to) {
 
 std::string Model::state() const {
     json colors = json::array(), list = json::array();
-    for (int i = 0; i < 4; i++) {
-        char b[8];
-        std::snprintf(b, sizeof b, "%06X", unsigned(palette()[i]));
+    for (int c : palette()) {
+        char b[12];
+        std::snprintf(b, sizeof b, "%06X", unsigned(c));
         colors.push_back(b);
     }
     for (auto& t : targets_) list.push_back({{"id", t.id}, {"name", t.name}, {"app", t.app}});

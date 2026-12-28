@@ -2,6 +2,7 @@ package com.phonepen
 
 import android.Manifest
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -9,6 +10,7 @@ import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.os.SystemClock
@@ -18,7 +20,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.GridLayout
@@ -47,33 +48,52 @@ class MainActivity : Activity() {
     private lateinit var sizePanel: LinearLayout
     private lateinit var slider: SeekBar
     private lateinit var preview: StrokePreview
+    private lateinit var signal: SignalView
+    private lateinit var updates: Updates
+    private lateinit var updateBar: LinearLayout
+    private lateinit var updateText: TextView
+    private lateinit var versionText: TextView
     private var pickerMode: String? = null // "screen" or "mouse" while the picker is open
     private var state: JSONObject? = null
     private val appIcons = mutableMapOf<String, Bitmap>()
     private var inkTool = "pen" // what the pen button goes back to from the eraser
+    private var used = 0L // when the pen or a finger last did something, in uptime milliseconds
     private var lastScreen = "" // where Draw on Screen was last used
 
     private lateinit var tools: Map<String, ImageButton>
     private lateinit var colors: List<ImageButton>
+    private lateinit var colorPanel: FrameLayout
+    private lateinit var colorView: ColorView
     private lateinit var size: ImageButton
     private lateinit var modes: Map<String, ImageButton>
     private lateinit var actions: Map<String, ImageButton>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        link = MacLink(this, ::show, ::showIcon)
+        link = MacLink(this, ::show, ::showIcon, onInk = { pad.show(it) }, onDelay = ::showDelay)
+        updates = Updates(this)
 
         tools = mapOf(
             "pen" to icon(R.drawable.ic_pen, "Pen", "tool pen"),
             "highlighter" to icon(R.drawable.ic_highlighter, "Highlighter", "tool highlighter"),
             "eraser" to icon(R.drawable.ic_eraser, "Eraser", "tool eraser"),
         )
-        colors = List(4) { icon(0, "Colour ${it + 1}", "color $it") }
+        colors = List(5) { i ->
+            if (i < 4) icon(0, "Colour ${i + 1}", "color $i")
+            else icon(0, "Any colour", "color 4") { val open = colorPanel.visibility == View.VISIBLE; closePanels(); if (!open) colorPanel.visibility = View.VISIBLE }
+        }
+        colorView = ColorView(this) { link.send("c rgb %06X".format(it)) }
+        colorPanel = FrameLayout(this).apply {
+            isClickable = true
+            background = round(Color.rgb(28, 28, 30), dp(16).toFloat())
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            visibility = View.GONE
+            addView(colorView)
+        }
         size = icon(0, "Thickness", null) { val open = sizePanel.visibility == View.VISIBLE; closePanels(); if (!open) sizePanel.visibility = View.VISIBLE }
         modes = mapOf(
             "page" to icon(R.drawable.ic_page, "Notes", "mode page") { closePanels() },
-            "screen" to icon(R.drawable.ic_screen, "Draw on Mac screen", null) { togglePicker("screen") },
+            "screen" to icon(R.drawable.ic_screen, "Draw on screen", null) { togglePicker("screen") },
             "mouse" to icon(R.drawable.ic_mouse, "Mouse", null) { togglePicker("mouse") },
         )
         actions = mapOf(
@@ -90,7 +110,7 @@ class MainActivity : Activity() {
             send = link::send
             onSize = link::setPadSize
             onPen = { down ->
-                if (down) sizePanel.visibility = View.GONE
+                if (down) { sizePanel.visibility = View.GONE; colorPanel.visibility = View.GONE }
                 // the buttons step back while you write
                 for (r in rails) r.animate().alpha(if (down) 0.25f else 1f).setStartDelay(if (down) 0 else 700).setDuration(200).start()
             }
@@ -107,8 +127,10 @@ class MainActivity : Activity() {
             setPadding(dp(24), dp(20), dp(24), 0)
             visibility = View.GONE
         }
+        signal = SignalView(this)
         sizePanel = makeSizePanel()
         guide = makeGuide()
+        updateBar = makeUpdateBar()
         message = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -122,12 +144,15 @@ class MainActivity : Activity() {
         setContentView(LinearLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(rails[0], LinearLayout.LayoutParams(dp(56), FILL))
-            addView(FrameLayout(context).apply { 
+            addView(FrameLayout(context).apply {
                 addView(pad)
+                addView(signal, FrameLayout.LayoutParams(dp(110), dp(24)).apply { setMargins(dp(16), dp(12), 0, 0) })
                 addView(sizePanel, FrameLayout.LayoutParams(dp(300), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(12) })
+                addView(colorPanel, FrameLayout.LayoutParams(dp(300), dp(260), Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(12) })
                 addView(picker)
                 addView(guide)
                 addView(message)
+                addView(updateBar, FrameLayout.LayoutParams(WRAP, dp(48), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
             }, LinearLayout.LayoutParams(0, FILL, 1f))
             addView(rails[1], LinearLayout.LayoutParams(dp(56), FILL))
             setOnApplyWindowInsetsListener { v, insets ->
@@ -142,7 +167,7 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onStart() { super.onStart(); link.start() }
+    override fun onStart() { super.onStart(); link.start(); showUpdate(); updates.checkDaily(::showUpdate) }
     override fun onStop() { link.stop(); super.onStop() }
 
     /** S Pen button and flicks in the air, see res/xml/air_actions.xml. */
@@ -156,7 +181,7 @@ class MainActivity : Activity() {
             KeyEvent.KEYCODE_F2 -> "undo"
             KeyEvent.KEYCODE_F3 -> "prev"
             KeyEvent.KEYCODE_F4 -> "next"
-            KeyEvent.KEYCODE_F5 -> "color ${(s.getInt("color") + 1) % colors.size}"
+            KeyEvent.KEYCODE_F5 -> "color ${(s.getInt("color") + 1) % s.getJSONArray("colors").length()}"
             KeyEvent.KEYCODE_F6 -> if (s.getString("mode") == "page") "mode screen $lastScreen" else "mode page"
             else -> "clear"
         })
@@ -170,14 +195,29 @@ class MainActivity : Activity() {
         for (r in rails) r.visibility = if (on) View.VISIBLE else View.INVISIBLE
         if (s is LinkStatus.Connected) { stopScan(); render(s.state); showGuideOnce() } else closePanels()
         message.visibility = if (on) View.GONE else View.VISIBLE
+        if (on) used = SystemClock.uptimeMillis() else { signal.ms = 0; pad.keepScreenOn = false }
+        message.removeCallbacks(turnUpright)
+        if (on) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        else message.postDelayed(turnUpright, if (s is LinkStatus.Unpaired) 0 else 2000) // finding the computer again is quick: don't turn back and forth
         if (message.findViewById<View>(R.id.scanner) != null) return // keep scanning
         when (s) {
-            is LinkStatus.Unpaired -> say("Pair with your Mac", "Open PhonePen on the Mac and scan the code it shows.\nBoth must be on the same Wi-Fi.")
-            is LinkStatus.Searching -> say("Looking for your Mac", "Open PhonePen on the Mac, on the same Wi-Fi.")
+            is LinkStatus.Unpaired -> say("Pair with your computer", "Open PhonePen on the computer and scan the code it shows.\nBoth must be on the same Wi-Fi.")
+            is LinkStatus.Searching -> say("Looking for your computer", "Open PhonePen on the computer, on the same Wi-Fi.")
             is LinkStatus.Busy -> say("Another phone is connected", "Close PhonePen on the other phone.")
             is LinkStatus.Connected -> {}
         }
     }
+
+    override fun onUserInteraction() { used = SystemClock.uptimeMillis() }
+
+    private fun showDelay(ms: Int) {
+        signal.ms = ms
+        // The screen takes the most battery: it may go off once nobody has written for a while.
+        pad.keepScreenOn = SystemClock.uptimeMillis() - used < 10 * 60_000
+    }
+
+    /** Sideways only to write: the page has the computer's shape. */
+    private val turnUpright = Runnable { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
 
     private fun say(t: String, b: String) { title.text = t; body.text = b }
 
@@ -186,7 +226,7 @@ class MainActivity : Activity() {
             return requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
         }
         if (message.findViewById<View>(R.id.scanner) != null) return stopScan()
-        say("Point at the code on your Mac", "")
+        say("Point at the code on your computer", "")
         body.visibility = View.GONE
         scan.text = "Cancel"
         val view = ScannerView(this, onText = { text ->
@@ -194,8 +234,8 @@ class MainActivity : Activity() {
             if (link.pair(text)) { stopScan(); say("Connecting…", "") } else title.text = "That isn't PhonePen's code"
         }, onError = { stopScan(); say("The camera didn't start", "Close other apps that use the camera and try again.") })
         view.id = R.id.scanner
-        val height = (pad.height * 0.6f).toInt()
-        message.addView(view, 1, LinearLayout.LayoutParams(height * 16 / 9, height).apply { setMargins(0, dp(12), 0, dp(12)) })
+        view.keepScreenOn = true
+        message.addView(view, 1, LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(0, dp(12), 0, dp(12)) })
     }
 
     private fun stopScan() {
@@ -206,7 +246,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) startScan()
-        else say("PhonePen needs the camera", "Only to scan your Mac's code. Allow it in Settings > Apps > PhonePen > Permissions.")
+        else say("PhonePen needs the camera", "Only to scan your computer's code. Allow it in Settings > Apps > PhonePen > Permissions.")
     }
 
     // Choosing what to draw on
@@ -222,7 +262,7 @@ class MainActivity : Activity() {
 
     private fun closePanels() {
         pickerMode = null
-        for (v in listOf(picker, sizePanel, guide)) v.visibility = View.GONE
+        for (v in listOf(picker, sizePanel, colorPanel, guide)) v.visibility = View.GONE
     }
 
     private fun fillPicker() {
@@ -346,24 +386,24 @@ class MainActivity : Activity() {
         }
         val columns = listOf(
             column("Pen on the screen",
-                Triple(0, "Write", "Look at the Mac: this screen stays black. Fingers and palm are ignored."),
-                Triple(0, "Hold it just above", "A dot on the Mac shows where the pen is."),
+                Triple(0, "Write", "Your ink shows here and on the computer. Fingers and palm are ignored."),
+                Triple(0, "Hold it just above", "A dot on the computer shows where the pen is."),
                 Triple(0, "Hold the pen button and write", "Erases. In Mouse mode it right-clicks."),
                 Triple(0, "Tap the buttons with the pen", "Fingers don't work while the pen is close."),
-                Triple(0, "Private", "Nothing you write leaves your own network. phonepen.thethirdsourcers.com/privacy")),
+                Triple(0, "Private", "What you write never leaves your own network. phonepen.thethirdsourcers.com/privacy")),
             column("Pen in the air",
                 Triple(0, "Turn this on once", "Settings > Advanced features > S Pen > Air actions > App actions > PhonePen"),
                 Triple(0, "Press the button", "Pen or eraser"),
                 Triple(0, "Press twice", "Undo"),
                 Triple(0, "Hold and flick left or right", "Previous or next page"),
                 Triple(0, "Hold and flick up", "Next colour"),
-                Triple(0, "Hold and flick down", "Notes or draw on Mac screen"),
+                Triple(0, "Hold and flick down", "Notes or draw on screen"),
                 Triple(0, "Hold and draw a circle", "Clear the page")),
             column("Buttons",
-                Triple(R.drawable.ic_pen, "Pen, highlighter, eraser", "The dot below them sets the thickness."),
-                Triple(R.drawable.ic_page, "Notes", "Write on pages. Saved on the Mac."),
-                Triple(R.drawable.ic_screen, "Draw on Mac screen", "Choose a screen or an open app."),
-                Triple(R.drawable.ic_mouse, "Mouse", "The pen moves the Mac's mouse."),
+                Triple(R.drawable.ic_pen, "Pen, highlighter, eraser", "The white dot sets the thickness, the rainbow one picks any colour."),
+                Triple(R.drawable.ic_page, "Notes", "Write on pages. Saved on the computer."),
+                Triple(R.drawable.ic_screen, "Draw on screen", "Choose a screen or an open app."),
+                Triple(R.drawable.ic_mouse, "Mouse", "The pen moves the computer's mouse."),
                 Triple(R.drawable.ic_undo, "Undo and redo", "Clear can be undone too."),
                 Triple(R.drawable.ic_next, "Pages", "Next on the last page adds a new one.")),
         )
@@ -378,7 +418,58 @@ class MainActivity : Activity() {
                 isScrollbarFadingEnabled = false // shows that there is more
                 addView(LinearLayout(context).apply { for (c in columns) addView(c, LinearLayout.LayoutParams(0, WRAP, 1f)) })
             }, LinearLayout.LayoutParams(FILL, 0, 1f))
-            addView(pill("Got it") { closePanels() }, LinearLayout.LayoutParams(WRAP, dp(48)).apply { topMargin = dp(4) })
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                versionText = TextView(context).apply { text = "Version ${updates.installed}"; textSize = 13f; setTextColor(Color.LTGRAY) }
+                addView(versionText, LinearLayout.LayoutParams(0, WRAP, 1f))
+                addView(pill("Got it") { closePanels() }, LinearLayout.LayoutParams(WRAP, dp(48)))
+                addView(Button(context).apply {
+                    text = "Check for updates"
+                    isAllCaps = false
+                    setTextColor(ACCENT)
+                    background = RippleDrawable(ColorStateList.valueOf(Color.DKGRAY), null, round(Color.WHITE, dp(24).toFloat()))
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                    setOnClickListener { checkForUpdates() }
+                }, LinearLayout.LayoutParams(0, dp(48), 1f))
+            }, LinearLayout.LayoutParams(FILL, WRAP).apply { topMargin = dp(4) })
+        }
+    }
+
+    private fun makeUpdateBar() = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        isClickable = true
+        background = round(Color.rgb(28, 38, 54), dp(24).toFloat())
+        setPadding(dp(20), 0, dp(4), 0)
+        visibility = View.GONE
+        fun button(label: String, color: Int, action: () -> Unit) = Button(context).apply {
+            text = label
+            isAllCaps = false
+            setTextColor(color)
+            background = RippleDrawable(ColorStateList.valueOf(Color.DKGRAY), null, round(Color.WHITE, dp(20).toFloat()))
+            setOnClickListener { action() }
+        }
+        updateText = TextView(context).apply { textSize = 14f; setTextColor(Color.WHITE) }
+        addView(updateText)
+        addView(button("Get it", ACCENT) { updates.open() }, LinearLayout.LayoutParams(WRAP, dp(48)))
+        addView(button("Later", Color.LTGRAY) { updates.dismiss(); showUpdate() }, LinearLayout.LayoutParams(WRAP, dp(48)))
+    }
+
+    private fun showUpdate() {
+        val new = updates.available
+        updateBar.visibility = if (new == null) View.GONE else View.VISIBLE
+        updateText.text = "PhonePen $new is here"
+    }
+
+    private fun checkForUpdates() {
+        versionText.text = "Checking…"
+        updates.ask() // also shows one that was put off
+        updates.check { reached ->
+            versionText.text = "Version ${updates.installed}" + when {
+                !reached -> ": couldn't check, is the phone online?"
+                updates.available == null -> ": the newest"
+                else -> ""
+            }
+            showUpdate()
         }
     }
 
@@ -404,20 +495,28 @@ class MainActivity : Activity() {
         colors.forEachIndexed { i, b ->
             val on = tool != "eraser" && i == s.getInt("color")
             b.isSelected = on
-            b.setImageDrawable(round(Color.parseColor("#" + palette.getString(i)), 100f).apply {
-                setSize(dp(if (on) 26 else 20), dp(if (on) 26 else 20))
+            b.visibility = if (i < palette.length()) View.VISIBLE else View.GONE // computers before 1.2.0 have no fifth
+            if (i >= palette.length()) return@forEachIndexed
+            val rgb = Color.parseColor("#" + palette.getString(i))
+            val full = dp(if (on) 26 else 20)
+            val dot = round(rgb, 100f).apply {
+                setSize(full, full)
                 setStroke(dp(2), if (on) Color.WHITE else Color.rgb(90, 90, 95))
-            })
+            }
+            b.setImageDrawable(if (i < 4) dot else LayerDrawable(arrayOf(rainbow(full + dp(8)), dot)).apply { setLayerInset(1, dp(4), dp(4), dp(4), dp(4)) })
+            if (i == 4) colorView.show(rgb)
         }
         val dot = dp(5 + 2 * s.getInt("size"))
         size.setImageDrawable(round(Color.WHITE, 100f).apply { setSize(dot, dot) })
         if (!slider.isPressed) slider.progress = s.getInt("size")
         val ink = if (tool == "eraser") Color.LTGRAY else Color.parseColor("#" + palette.getString(s.getInt("color")))
         preview.show(s.getDouble("width").toFloat(), if (tool == "highlighter") ink and 0xFFFFFF or 0x66000000 else ink)
-        if (mode == "mouse") sizePanel.visibility = View.GONE
+        if (mode == "mouse") { sizePanel.visibility = View.GONE; colorPanel.visibility = View.GONE }
         for (name in listOf("undo", "redo", "prev", "next")) enable(actions.getValue(name), s.getBoolean(name))
         for (b in tools.values + colors + size + actions.getValue("clear")) enable(b, mode != "mouse")
-        pad.aspect = s.getDouble("aspect").toFloat()
+        pad.aspect = s.getDouble("aspect").toFloat().also { require(it > 0.01f && it < 100) }
+        pad.nib = if (tool == "eraser" || mode == "mouse") null
+            else PadView.Nib(palette.getString(s.getInt("color")).toInt(16), tool == "highlighter", s.getDouble("width").toFloat())
     }
 
     private fun select(b: ImageButton, on: Boolean) {
@@ -451,6 +550,13 @@ class MainActivity : Activity() {
         val fill = round(Color.rgb(28, 38, 54), dp(14).toFloat()).apply { alpha = 0 }
         background = RippleDrawable(ColorStateList.valueOf(Color.DKGRAY), fill, round(Color.WHITE, dp(14).toFloat()))
         setOnClickListener { if (command != null) link.send("c $command"); action() }
+    }
+
+    private fun rainbow(size: Int) = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        gradientType = GradientDrawable.SWEEP_GRADIENT
+        colors = IntArray(7) { Color.HSVToColor(floatArrayOf(it * 60f % 360, 0.85f, 1f)) }
+        setSize(size, size)
     }
 
     private fun round(color: Int, radius: Float) = GradientDrawable().apply { setColor(color); cornerRadius = radius }

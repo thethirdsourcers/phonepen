@@ -34,6 +34,7 @@ def ink(p, box=None):
     p = p.crop(box) if box else p
     return sum(n for n, (r, g, b) in p.convert("RGB").getcolors(1 << 24) if abs(r - 0x2E) + abs(g - 0x9E) + abs(b - 0x44) < 30)
 
+print("update check:", subprocess.run([app, "--updates"], capture_output=True, text=True).stdout)  # no assert: the website may be down
 editor = subprocess.Popen(["notepad.exe"])
 time.sleep(3)
 green = ink(picture("0-before"))
@@ -52,7 +53,10 @@ with zeroconf.Zeroconf() as z:  # the phone looks for the computer by name
     print(announced, code[0].text.split("|")[3])
     assert code[0].text.split("|")[3].split(",")[0] in announced, "the real network's address"
 phone("pair", code[0].text)
+p = phone("run", "p 1 30", "sleep 3", wait=False)  # with signal bars
+time.sleep(1.5)
 assert ink(picture("2-page")) > 1000
+assert p.wait() == 0
 
 p = phone("run", "c mode screen d1", "sleep 1", "wave 400 300 1500 300", "h 1300 900", "state mode=screen", "sleep 2", "print", wait=False)
 time.sleep(4)

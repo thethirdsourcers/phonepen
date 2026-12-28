@@ -35,11 +35,20 @@ class Phone:
         self.out, self.into = AESGCM(bits[:32]), AESGCM(bits[32:])
         self.sent = self.received = 0
         self.state, self.icons = None, {}
+        self.ink, self.piece, self.shown, self.pongs = [], b"", None, []
 
     def send(self, *lines):
         data = self.out.encrypt(struct.pack(">IQ", 0, self.sent), "\n".join(lines).encode(), None)
         self.sent += 1
         self.s.sendall(struct.pack(">H", len(data)) + data)
+
+    def take(self, m):
+        self.shown = None
+        if m["ink"] == "cut": del self.ink[m["at"]:m["at"] + m["drop"]]
+        elif m["ink"] == "show": self.shown = [len(s) // 12 for s in self.ink]
+        else:
+            self.piece += base64.b64decode(m["pts"])
+            if not m["more"]: self.ink.insert(m["at"], self.piece); self.piece = b""
 
     def read(self, seconds=0.4):
         """Reads whatever arrives until it has been quiet for a while. False once the computer has hung up."""
@@ -53,7 +62,9 @@ class Phone:
                 self.received += 1
                 if not data: continue
                 message = json.loads(data)
-                if "icon" in message: self.icons[message["icon"]] = base64.b64decode(message["png"])
+                if "pong" in message: self.pongs.append(message)
+                elif "ink" in message: self.take(message)
+                elif "icon" in message: self.icons[message["icon"]] = base64.b64decode(message["png"])
                 else: self.state = message
             return True
         except TimeoutError:
@@ -114,15 +125,34 @@ def pair(code):
         twin.send("")
         assert twin.read(1), "an idle connection stays open"
     page(twin)
+    # A phone from before 1.2.0 takes anything it doesn't know for the state of the buttons, and stumbles.
+    assert not twin.pongs and not twin.ink and twin.shown is None, "sent something an old phone can't read"
+
+    crowd = [socket.create_connection((HOST, PORT), 5) for _ in range(20)]  # strangers can't keep the real phone out
+    new = Phone(key, computer)
+    new.send("s 2600 1200", "i", "p 7 12")
+    assert new.read() and len(new.shown) == 5 and new.pongs == [{"pong": 7}], (new.shown, new.pongs)
+    stroke(new, [(500 + i % 900, 900) for i in range(7000)], pace=0)  # more than fits in one frame
+    assert new.read(1) and new.shown[-1] == 7000, new.shown
+    new.send("c undo")
+    assert new.read() and len(new.shown) == 5
+    new.send("c rgb 12AB9F"); new.read(); assert new.state["colors"][new.state["color"]] == "12AB9F", new.state
+    new.send("c color 3", "c mode mouse"); new.read(); assert new.shown == []
+    new.send("c mode page"); new.read(); assert len(new.shown) == 5
+    new.send("c delete another-page"); new.read(); assert len(new.shown) == 5
+    seen = len(new.pongs)
+    new.send(*["i"] * 20000, "p 8 12")  # asking again and again gets nothing more
+    size = new.received
+    assert new.read(1) and len(new.pongs) == seen + 1 and new.received - size < 10, new.received - size
     print("phone ok")
 
 
-def stroke(p, points, pressure=lambda t: 0.5, button=0):
+def stroke(p, points, pressure=lambda t: 0.5, button=0, pace=0.002):
     points = list(points)
     for i, (x, y) in enumerate(points):
         f = pressure(i / max(len(points) - 1, 1))
         p.send(f"d {x:.1f} {y:.1f} {f:.3f} {button}" if i == 0 else f"m {x:.1f} {y:.1f} {f:.3f}")
-        time.sleep(0.002)
+        time.sleep(pace)
     p.send("u")
 
 

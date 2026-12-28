@@ -8,6 +8,8 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
 import android.util.Base64
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -26,6 +28,7 @@ import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -42,7 +45,13 @@ sealed interface LinkStatus {
 }
 
 /** Keeps one connection to the Mac: over USB (`adb reverse`) if set up, else the Mac found by Bonjour on the Wi-Fi. */
-class MacLink(context: Context, private val onStatus: (LinkStatus) -> Unit, private val onIcon: (id: String, icon: Bitmap) -> Unit) {
+class MacLink(
+    context: Context,
+    private val onStatus: (LinkStatus) -> Unit,
+    private val onIcon: (id: String, icon: Bitmap) -> Unit,
+    private val onInk: (InkPage?) -> Unit, // null: a new connection, nothing known yet
+    private val onDelay: (ms: Int) -> Unit, // there and back, about once a second
+) {
     private val nsd = context.getSystemService(NsdManager::class.java)
     private val prefs = context.getSharedPreferences("link", Context.MODE_PRIVATE)
     private val ui = Handler(Looper.getMainLooper())
@@ -56,7 +65,7 @@ class MacLink(context: Context, private val onStatus: (LinkStatus) -> Unit, priv
     private var discovery: Discovery? = null
     private var last: LinkStatus? = null // UI thread only
 
-    fun send(line: String) { queue?.add(line) }
+    fun send(line: String) { if ('\n' !in line) queue?.add(line) } // some hold names the computer chose: they mustn't become two
     fun setPadSize(line: String) { padSize = line; send(line) }
 
     private var paired: Set<String> // public keys of Macs whose QR code was scanned
@@ -69,7 +78,8 @@ class MacLink(context: Context, private val onStatus: (LinkStatus) -> Unit, priv
         if (f.size != 4 || f[0] != "PHONEPEN1") return false
         try { if (Base64.decode(f[1], Base64.NO_WRAP).size != SecureChannel.POINT) return false } catch (_: IllegalArgumentException) { return false }
         paired = paired + f[1]
-        prefs.edit().putString("secret", f[2]).putString("addresses", f[3]).apply()
+        prefs.edit().putString("secret", f[2]).putString("secretFor", f[1]).putString("addresses", f[3])
+            .putLong("secretUntil", System.currentTimeMillis() + 5 * 60_000).apply() // by then the computer has replaced it
         return true
     }
 
@@ -92,7 +102,8 @@ class MacLink(context: Context, private val onStatus: (LinkStatus) -> Unit, priv
     private fun report(from: Thread, s: LinkStatus) { ui.post {
         if (worker !== from || s === last) return@post // repeating "searching" would wipe other messages
         last = s
-        onStatus(s)
+        // The state comes from the other side: a broken one ends the connection, not the app.
+        try { onStatus(s) } catch (_: JSONException) { socket?.close() } catch (_: IllegalArgumentException) { socket?.close() }
     } }
 
     private fun run() {
@@ -108,6 +119,7 @@ class MacLink(context: Context, private val onStatus: (LinkStatus) -> Unit, priv
                 // The QR code's addresses are for networks that block finding the Mac by name.
                 val scanned = prefs.getString("addresses", "")!!.split(",").filter { a -> a.count { it == '.' } == 3 && a.all { it.isDigit() || it == '.' } }
                 for (mac in (listOfNotNull(InetSocketAddress("127.0.0.1", PORT), wifiMac) + scanned.map { InetSocketAddress(it, PORT) }).distinct()) {
+                    if (worker !== me) return // stopped: closing the socket only ended the last address
                     try { talk(mac, me) { reached = true } } catch (_: IOException) {} catch (_: GeneralSecurityException) {}
                     catch (_: IllegalArgumentException) {} catch (_: JSONException) {}
                 }
@@ -123,6 +135,8 @@ class MacLink(context: Context, private val onStatus: (LinkStatus) -> Unit, priv
         s.tcpNoDelay = true
         s.soTimeout = 6000 // the Mac sends something at least every 2 seconds
         s.connect(mac, 2000)
+        val tooSlow = Runnable { s.close() } // something that only pretends to be the computer mustn't hold us up
+        ui.postDelayed(tooSlow, 5000)
         val input = DataInputStream(s.getInputStream().buffered())
         val out = DataOutputStream(s.getOutputStream())
 
@@ -131,16 +145,28 @@ class MacLink(context: Context, private val onStatus: (LinkStatus) -> Unit, priv
         val reply = readLine(input).split(" ")
         if (reply.size != 4 || reply[0] != "PP2") throw IOException("not PhonePen")
         if (reply[1] !in paired) return@use // someone else's Mac
+        // A code just scanned is for one computer: another paired one must not get its secret.
+        val secretFor = prefs.getString("secretFor", null) // versions before 1.2.0 didn't keep it
+        val secret = if (secretFor == null || System.currentTimeMillis() > prefs.getLong("secretUntil", 0)) null else prefs.getString("secret", null)
+        if (secret != null && reply[1] != secretFor) return@use
         val channel = SecureChannel(keys, Base64.decode(reply[1], Base64.NO_WRAP), nonce, Base64.decode(reply[2], Base64.NO_WRAP))
 
         val lines = LinkedBlockingQueue<String>()
-        prefs.getString("secret", null)?.let { lines.add("k $it") }
+        if (secret != null) lines.add("k $secret")
         padSize?.let(lines::add)
+        lines.add("i") // from here on it also sends the ink; older versions ignore this
+        val ink = InkReader()
+        val pings = Pings()
         val writer = thread(name = "mac-link-writer") {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
             try {
                 while (true) {
-                    val batch = mutableListOf(lines.poll(1, TimeUnit.SECONDS) ?: "") // an empty one shows we're alive
+                    val first = lines.poll(pings.wait(), TimeUnit.MILLISECONDS)
+                    val batch = mutableListOf<String>()
+                    if (first != null) batch.add(first)
                     lines.drainTo(batch, 500)
+                    if (pings.wait() == 0L) batch.add(pings.next()) // also shows we're alive
+                    if (batch.isEmpty()) continue
                     val sealed = channel.seal(batch.joinToString("\n").toByteArray())
                     out.write(byteArrayOf((sealed.size shr 8).toByte(), sealed.size.toByte()) + sealed)
                 }
@@ -151,9 +177,15 @@ class MacLink(context: Context, private val onStatus: (LinkStatus) -> Unit, priv
                 val sealed = ByteArray(input.readUnsignedShort()).also(input::readFully)
                 val text = String(channel.open(sealed))
                 if (text.isEmpty()) continue
+                ui.removeCallbacks(tooSlow)
                 val state = JSONObject(text)
+                if (state.has("pong")) { pings.back(state)?.let { ui.post { if (queue === lines) onDelay(it) } }; continue }
+                if (state.has("ink")) { ink.read(state)?.let { ui.post { if (queue === lines) onInk(it) } }; continue }
                 if (state.has("icon")) {
                     val png = Base64.decode(state.getString("png"), Base64.NO_WRAP)
+                    val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(png, 0, png.size, size)
+                    if (size.outWidth > 1024 || size.outHeight > 1024) continue
                     BitmapFactory.decodeByteArray(png, 0, png.size)?.let { ui.post { onIcon(state.getString("icon"), it) } }
                     continue
                 }
@@ -165,13 +197,43 @@ class MacLink(context: Context, private val onStatus: (LinkStatus) -> Unit, priv
                     } else report(me, LinkStatus.Busy)
                     return@use
                 }
-                if (queue == null) prefs.edit().remove("secret").apply() // it worked, and only works once
+                if (queue == null) {
+                    prefs.edit().remove("secret").apply() // it worked, and only works once
+                    ui.post { onInk(null) }
+                }
                 queue = lines
                 report(me, LinkStatus.Connected(state))
             }
         } finally {
-            queue = null
+            ui.removeCallbacks(tooSlow)
+            if (queue === lines) queue = null
             writer.interrupt()
+        }
+    }
+
+    /** Measures the round trip once a second. */
+    private class Pings {
+        private var id = 0 // these three: writer thread sends, reader thread answers
+        private var sent = 0L
+        private var due = 0L
+        private val recent = ArrayDeque<Float>()
+        private var ms = -1
+
+        fun wait() = maxOf(due - SystemClock.elapsedRealtime(), 0)
+
+        @Synchronized fun next(): String {
+            due = SystemClock.elapsedRealtime() + 1000
+            id = id % 9999 + 1
+            sent = System.nanoTime()
+            return "p $id $ms"
+        }
+
+        @Synchronized fun back(m: JSONObject): Int? {
+            if (m.getInt("pong") != id) return null
+            recent.addLast((System.nanoTime() - sent) / 1e6f)
+            if (recent.size > 5) recent.removeFirst()
+            ms = maxOf(recent.sorted()[recent.size / 2].roundToInt(), 1) // one slow packet shouldn't make it jump
+            return ms
         }
     }
 

@@ -10,6 +10,7 @@ trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 phone() { python3 "$here/phone.py" "$@"; }
 picture() { import -window root "$out/$1.png"; }
 
+echo "update check: $("$app" --updates)" # no check: the website may be down
 Xvfb :97 -screen 0 1600x1000x24 +extension Composite >/dev/null 2>&1 &
 sleep 1
 openbox 2>/dev/null &
@@ -23,7 +24,7 @@ sleep 2
 picture 1-pairing
 code=$(zbarimg -q --raw "$out/1-pairing.png") # the code on screen has to be readable by a camera
 phone pair "$code"
-picture 2-page
+phone run "p 1 30" "sleep 1.2" & sleep 0.8; picture 2-page; wait $! # with signal bars
 phone run "c mode screen d0" "sleep 0.5" "wave 400 300 1500 300" "h 1300 900" "state mode=screen" "sleep 0.3" print & sleep 2.2; picture 3-screen; wait $!
 xdotool mousemove 700 400 click 1 # goes through the ink to the window below
 [ "$(xdotool getactivewindow getwindowname)" = Editor ]

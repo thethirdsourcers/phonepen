@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <nlohmann/json.hpp>
 #include <qrcodegen.hpp>
 
 namespace pp {
@@ -56,7 +57,50 @@ std::string capital(std::string s) { s[0] = char(s[0] - 32); return s; }
 } // namespace
 
 App::App(Desktop& d, const std::filesystem::path& folder)
-    : model(d, folder), link(model, folder, [&d](auto f) { d.post(std::move(f)); }), desktop(d) {}
+    : model(d, folder), link(model, folder, [this, &d](auto f) {
+        d.post([this, f = std::move(f)] { // at least twice a second
+            f();
+            if (std::chrono::steady_clock::now() >= nextCheck) checkForUpdates(false);
+        });
+    }), desktop(d) {}
+
+App::~App() {
+    stopping = true;
+    if (checker.joinable()) checker.join();
+}
+
+bool newer(std::string_view a, std::string_view b) {
+    int v[2][3] = {};
+    for (int side = 0; side < 2; side++) {
+        const auto parts = split(side ? b : a, '.');
+        if (parts.empty() || parts.size() > 3) return false;
+        for (size_t i = 0; i < parts.size(); i++) {
+            const auto [end, error] = std::from_chars(parts[i].data(), parts[i].data() + parts[i].size(), v[side][i]);
+            if (error != std::errc() || end != parts[i].data() + parts[i].size()) return false;
+        }
+    }
+    return std::lexicographical_compare(v[1], v[1] + 3, v[0], v[0] + 3);
+}
+
+void App::checkForUpdates(bool byUser) {
+    asked = asked || byUser;
+    if (checking) return;
+    checking = true;
+    nextCheck = std::chrono::steady_clock::now() + std::chrono::hours(24);
+    if (checker.joinable()) checker.join(); // it has posted its answer, so it's done
+    checker = std::thread([this] {
+        const auto text = fetch(versionsURL, stopping);
+        if (stopping) return;
+        desktop.post([this, text] {
+            const auto found = nlohmann::json::parse(text.value_or(""), nullptr, false);
+            const bool ok = found.is_object() && found.contains("latest") && found["latest"].is_string();
+            if (ok && newer(found["latest"].get<std::string>(), PHONEPEN_VERSION)) update = found["latest"];
+            else if (asked) news = ok ? "You have the newest version, " PHONEPEN_VERSION "." : "Couldn't check for updates. Is this computer online?";
+            checking = asked = false;
+            redraw();
+        });
+    });
+}
 
 std::string App::title() const { return model.phone.empty() ? "PhonePen - Waiting for phone" : "PhonePen - Connected to " + model.phone; }
 
@@ -71,10 +115,24 @@ void App::command(const std::string& line) {
     else if (what == "unpair") link.stopPairing();
     else if (what == "forget") { link.forgetPhones(); link.stopPairing(); }
     else if (what == "guide") { guide = !guide; link.stopPairing(); }
-    else if (what == "ok") model.problem.clear();
+    else if (what == "ok") { if (model.problem.empty()) news.clear(); model.problem.clear(); }
+    else if (what == "color") {
+        model.command("color 4");
+        if (const auto c = desktop.pickColor(model.palette()[4])) {
+            char b[16];
+            std::snprintf(b, sizeof b, "rgb %06X", unsigned(*c));
+            model.command(b);
+        }
+    }
+    else if (what == "check") { news.clear(); desktop.showWindow(); checkForUpdates(true); }
+    else if (what == "get") desktop.openLink("https://phonepen.thethirdsourcers.com/#download");
+    else if (what == "later") update.clear();
     else if (what == "copy") { if (!desktop.copyPicture(model.page())) model.problem = "The page couldn't be copied."; }
     else if (what == "export") exportPDF();
-    else if (what == "delete") { if (desktop.confirm("Delete this page? This can't be undone.", "Delete Page")) model.command("delete"); }
+    else if (what == "delete") {
+        const auto id = model.page().id;
+        if (desktop.confirm("Delete this page? This can't be undone.", "Delete Page")) model.command("delete " + id);
+    }
     else if (what == "show") desktop.showWindow();
     else if (what == "quit") desktop.quit();
     redraw();
@@ -95,6 +153,7 @@ std::vector<MenuItem> App::menuBar() const {
     for (int i = 0; i < 3; i++) modes.push_back({capital(toolNames[i]), std::string("tool ") + toolNames[i], "", true, int(model.tool()) == i});
     modes.push_back({});
     for (int i = 0; i < 4; i++) modes.push_back({"Colour " + std::to_string(i + 1), "color " + std::to_string(i), "", true, model.tool() != Tool::eraser && model.colorIndex() == i});
+    modes.push_back({"Any Colour...", "app color", "", model.mode() != Mode::mouse, model.tool() != Tool::eraser && model.colorIndex() == 4});
     modes.push_back({"Thinner", "size " + std::to_string(model.size() - 1), "Ctrl+-", model.size() > 0});
     modes.push_back({"Thicker", "size " + std::to_string(model.size() + 1), "Ctrl+=", model.size() < 10});
     return {
@@ -102,7 +161,7 @@ std::vector<MenuItem> App::menuBar() const {
         {"Edit", "", "", true, false, {{"Undo", "undo", "Ctrl+Z", model.canUndo()}, {"Redo", "redo", "Ctrl+Y", model.canRedo()}, {}, {"Copy Page as Image", "app copy", "Ctrl+C"}, {"Clear", "clear", "", model.mode() != Mode::mouse}}},
         {"Page", "", "", true, false, {{"Previous Page", "prev", "Ctrl+[", model.canPrev()}, {"Next Page", "next", "Ctrl+]", model.canNext()}, {}, {"Paper", "", "", true, false, papers}, {}, {"Delete Page...", "app delete", "", notes}}},
         {"Pen", "", "", true, false, modes},
-        {"Help", "", "", true, false, {{"How to Use the Pen", "app guide", "F1"}}},
+        {"Help", "", "", true, false, {{"How to Use the Pen", "app guide", "F1"}, {"Check for Updates...", "app check"}}},
     };
 }
 
@@ -120,6 +179,7 @@ std::vector<MenuItem> App::trayMenu() {
         {"Mouse on", "", "", true, false, list(Mode::mouse)}, {},
     };
     if (model.mode() == Mode::screen) for (auto& i : std::vector<MenuItem>{{"Undo", "undo", "", model.canUndo()}, {"Clear Drawing", "clear"}, {"Stop Drawing on Screen", "mode page"}, {}}) out.push_back(i);
+    if (!update.empty()) out.push_back({"Get PhonePen " + update + "...", "app get"});
     for (auto& i : std::vector<MenuItem>{{"Show PhonePen", "app show"}, {"Pair a Phone...", "app pair"}, {"Quit PhonePen", "app quit"}}) out.push_back(i);
     return out;
 }
@@ -217,6 +277,12 @@ void App::topBar(Painter& g, Rect bar) {
     g.text(std::to_string(model.current() + 1) + " of " + std::to_string(model.pages().size()), {48, y, 78, 36}, 13, t.dim, Align::center);
     button(g, {126, y, 36, 36}, icon::next, "next", "Next or new page", model.canNext());
 
+    if (!model.phone.empty() && model.delay > 0) { // bars like a phone's own signal
+        const int bars = model.bars();
+        for (int i = 0; i < 4; i++) g.fill({172 + i * 5.5, y + 21 - i * 3, 3.5, 4 + i * 3.0}, 1, i >= bars ? t.line : rgb(bars == 1 ? 0xE5484D : bars == 2 ? 0xE0912E : 0x2E9E44));
+        g.text(std::to_string(model.delay) + " ms", {199, y, 56, 36}, 13, t.dim);
+    }
+
     const double widths[] = {92, 156, 96};
     double x = std::min((bar.w - 344) / 2, bar.w - 260 - 344);
     for (int i = 0; i < 3; i++) {
@@ -241,7 +307,7 @@ void App::topBar(Painter& g, Rect bar) {
 
 void App::toolBar(Painter& g, Rect area) {
     const bool usable = model.mode() != Mode::mouse;
-    const double w = 610, h = 48;
+    const double w = 646, h = 48;
     const Rect bar{area.x + (area.w - w) / 2, area.y + (area.h - h) / 2 - 4, w, h};
     g.fill({bar.x, bar.y + 2, bar.w, bar.h}, 24, {0, 0, 0, 0.10});
     g.fill(bar, 24, t.panel);
@@ -252,10 +318,18 @@ void App::toolBar(Painter& g, Rect area) {
     const char* pictures[] = {icon::pen, icon::highlighter, icon::eraser};
     for (int i = 0; i < 3; i++, x += 40) button(g, {x, y, 36, 36}, pictures[i], std::string("tool ") + toolNames[i], capital(toolNames[i]), usable, usable && int(model.tool()) == i);
     gap();
-    for (int i = 0; i < 4; i++, x += 36) {
-        button(g, {x, y, 34, 36}, nullptr, "color " + std::to_string(i), "Colour " + std::to_string(i + 1), usable);
+    for (int i = 0; i < 5; i++, x += 36) {
+        button(g, {x, y, 34, 36}, nullptr, i == 4 ? "app color" : "color " + std::to_string(i), i == 4 ? "Any colour" : "Colour " + std::to_string(i + 1), usable);
         const Point c{x + 17, y + 18};
-        g.circle(c, 20, rgb(model.palette()[i], usable ? 1 : 0.35));
+        g.circle(c, 20, rgb(model.palette()[size_t(i)], usable ? 1 : 0.35));
+        if (i == 4) { // a rainbow around the user's own
+            constexpr int rainbow[] = {0xFF3B30, 0xFFCC00, 0x34C759, 0x32ADE6, 0x5856D6, 0xFF2D92};
+            for (int k = 0; k < 6; k++) {
+                Point arc[5];
+                for (int j = 0; j < 5; j++) { const double a = (k + j / 4.0) * 3.14159265 / 3; arc[j] = {c.x + 8.5 * std::sin(a), c.y - 8.5 * std::cos(a)}; }
+                g.line(arc, 5, 3.5, rgb(rainbow[k], usable ? 1 : 0.35));
+            }
+        }
         g.outline({c.x - 10, c.y - 10, 20, 20}, 10, 1, {t.text.r, t.text.g, t.text.b, 0.3});
         if (usable && model.tool() != Tool::eraser && model.colorIndex() == i) g.outline({c.x - 14, c.y - 14, 28, 28}, 14, 2, t.accent);
     }
@@ -280,8 +354,18 @@ void App::toolBar(Painter& g, Rect area) {
 /// A line under the top bar: a problem, or what the pen does outside Notes. Returns its height.
 double App::banner(Painter& g, Rect r) {
     const bool problem = !model.problem.empty();
-    if (!problem && model.mode() == Mode::page) return 0;
     r.h = 44;
+    if (!problem && model.mode() == Mode::page) {
+        if (update.empty() && news.empty()) return 0;
+        g.fill(r, 0, t.soft);
+        g.text(update.empty() ? news : "PhonePen " + update + " is here. You have " PHONEPEN_VERSION ".", {r.x + 16, r.y, r.w - 260, r.h}, 13.5, t.text);
+        if (update.empty()) textButton(g, {r.x + r.w - 132, r.y + 7, 120, 30}, "OK", "app ok");
+        else {
+            textButton(g, {r.x + r.w - 222, r.y + 7, 80, 30}, "Later", "app later");
+            textButton(g, {r.x + r.w - 132, r.y + 7, 120, 30}, "Get Update", "app get", true);
+        }
+        return r.h;
+    }
     g.fill(r, 0, problem ? rgb(0xE5484D, 0.18) : t.soft);
     g.text(problem ? model.problem
            : model.mode() == Mode::screen ? "The pen draws on top of your screen. Clicks pass through."

@@ -4,6 +4,6 @@
     <string name="air_previous">Previous page</string>
     <string name="air_next">Next page</string>
     <string name="air_color">Next colour</string>
-    <string name="air_screen">Notes or draw on Mac screen</string>
+    <string name="air_screen">Notes or draw on screen</string>
     <string name="air_clear">Clear</string>
 </resources>

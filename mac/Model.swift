@@ -5,7 +5,7 @@ enum Tool: String, CaseIterable { case pen, highlighter, eraser }
 enum Mode: String, CaseIterable { case page, screen, mouse }
 enum Paper: String, Codable, CaseIterable { case plain, lined, grid, dark }
 
-struct Stroke: Codable {
+struct Stroke: Codable, Equatable {
     var rgb: Int
     var highlighter = false
     /// x, y, width triples, in page units.
@@ -56,8 +56,9 @@ struct PadState: Codable, Equatable {
 
 /// The notebook and the current tool. The phone only sends pen movement and button presses; everything is decided here.
 @MainActor @Observable final class Model {
-    static let penColors = [0x000000, 0xE53935, 0x1E66F5, 0x2E9E44]
-    static let highlighterColors = [0xFFD60A, 0x7CE38B, 0xFF8AC4, 0x7CC4FF]
+    // The last one is the user's own: "c rgb RRGGBB" changes it.
+    private var penColors = [0x000000, 0xE53935, 0x1E66F5, 0x2E9E44, 0x8E44AD]
+    private var highlighterColors = [0xFFD60A, 0x7CE38B, 0xFF8AC4, 0x7CC4FF, 0xFFA94D]
 
     private(set) var pages: [Page]
     private(set) var current: Int
@@ -68,6 +69,9 @@ struct PadState: Codable, Equatable {
     private(set) var mode = Mode.page
     private(set) var problem: String?
     var phoneName: String? // nil when no phone is connected
+    var delay: Int? // to the phone and back, in milliseconds
+    /// The connection as bars, 1 to 4. The same limits as on the phone.
+    static func bars(_ ms: Int) -> Int { ms < 20 ? 4 : ms < 40 ? 3 : ms < 80 ? 2 : 1 }
     var pairingCode: String? // text of the QR code while it is on screen
     private(set) var targets: [Target] = []
     private(set) var targetID = "" // what the pen covers outside Notes
@@ -120,7 +124,7 @@ struct PadState: Codable, Equatable {
 
     // MARK: Input from the phone
 
-    /// Comes from the network: anything malformed is ignored. Protocol: docs/README.md
+    /// Comes from the network: anything malformed is ignored. Protocol: README.md
     func apply(_ line: Substring) {
         let f = line.split(separator: " ")
         guard let cmd = f.first else { return }
@@ -143,8 +147,11 @@ struct PadState: Codable, Equatable {
         switch (a.first, a.count > 1 ? a[1] : "") {
         case ("tool", let t): tool = Tool(rawValue: t) ?? tool
         case ("color", let c):
-            guard let i = Int(c), Self.penColors.indices ~= i else { return }
+            guard let i = Int(c), penColors.indices ~= i else { return }
             if tool == .highlighter { highlighterColor = i } else { penColor = i; tool = .pen }
+        case ("rgb", let c):
+            guard c.count == 6, let rgb = Int(c, radix: 16), rgb >= 0 else { return }
+            if tool == .highlighter { highlighterColors[4] = rgb; highlighterColor = 4 } else { penColors[4] = rgb; penColor = 4; tool = .pen }
         case ("size", let s): sizes[tool] = Int(s).map { min(max($0, 0), 10) } ?? size
         case ("mode", let m): setMode(Mode(rawValue: m) ?? mode, on: a.count > 2 ? a[2] : nil)
         case ("targets", _): targets = Targets.all()
@@ -154,8 +161,8 @@ struct PadState: Codable, Equatable {
         case ("prev", _): if canPrev { current -= 1 }
         case ("next", _): if canNext { if current == pages.count - 1 { pages.append(blankPage()) }; current += 1 }
         case ("new", _): if mode == .page { pages.insert(blankPage(), at: current + 1); current += 1 }
-        case ("delete", _):
-            guard mode == .page else { return }
+        case ("delete", let id): // with the id of the page that was confirmed: the phone may have turned it since
+            guard mode == .page, id.isEmpty || id == page.id.uuidString else { return }
             let gone = pages.remove(at: current)
             undoStack[gone.id] = nil
             redoStack[gone.id] = nil
@@ -229,7 +236,7 @@ struct PadState: Codable, Equatable {
             CGPoint(x: from.x + (p.x - from.x) * Double(i) / Double(steps), y: from.y + (p.y - from.y) * Double(i) / Double(steps))
         }
         let left = strokes.filter { s in !path.contains { s.touches($0, radius: r) } }
-        if left.count != strokes.count { strokes = left; redraw() }
+        if left.count != strokes.count { strokes = left; redraw(); send(state) }
         target.setDot(p, diameter: r * 2, color: nil)
     }
 
@@ -251,7 +258,7 @@ struct PadState: Codable, Equatable {
     private var onDark: Bool { mode != .screen && pages[current].paper == .dark }
     private func unit(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x / surface.width, y: p.y / surface.height) }
 
-    var inkColor: Int { tool == .highlighter ? Self.highlighterColors[highlighterColor] : Self.penColors[penColor] }
+    var inkColor: Int { tool == .highlighter ? highlighterColors[highlighterColor] : penColors[penColor] }
     private func inkWidth(_ pressure: Double) -> CGFloat {
         // Each step is the same relative change, so thin sizes are as easy to pick as thick ones.
         tool == .highlighter ? 24 * pow(1.2, CGFloat(size)) : (3 + 14 * min(max(pressure, 0), 1)) * 0.4 * pow(1.35, CGFloat(size))
@@ -261,7 +268,9 @@ struct PadState: Codable, Equatable {
     var size: Int { sizes[tool]! }
 
     var page: Page { pages[current] }
-    var palette: [Int] { tool == .highlighter ? Self.highlighterColors : Self.penColors }
+    /// What the phone shows under its pen.
+    var phoneInk: (strokes: [Stroke], width: CGFloat) { (mode == .mouse ? [] : strokes, surface.width) }
+    var palette: [Int] { tool == .highlighter ? highlighterColors : penColors }
     var colorIndex: Int { tool == .highlighter ? highlighterColor : penColor }
     var canUndo: Bool { mode != .mouse && undoStack[surfaceID]?.isEmpty == false }
     var canRedo: Bool { mode != .mouse && redoStack[surfaceID]?.isEmpty == false }

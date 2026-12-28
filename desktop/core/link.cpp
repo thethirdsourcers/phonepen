@@ -14,6 +14,7 @@
 #endif
 #include "link.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <nlohmann/json.hpp>
@@ -138,6 +139,25 @@ std::optional<std::string> unbase64(std::string_view s) {
     return out;
 }
 
+std::vector<std::string> inkFrames(const Ink& old, const Ink& now, double width) {
+    using nlohmann::json;
+    const size_t most = std::min(old.size(), now.size());
+    size_t head = 0, tail = 0; // finished strokes are shared, so the same one has the same address
+    while (head < most && old[head] == now[head]) head++;
+    while (tail < most - head && old[old.size() - 1 - tail] == now[now.size() - 1 - tail]) tail++;
+    std::vector<std::string> out{json{{"ink", "cut"}, {"at", head}, {"drop", old.size() - head - tail}}.dump()};
+    for (size_t i = head; i < now.size() - tail; i++) {
+        const auto& s = *now[i];
+        for (size_t from = 0; from < s.pts.size(); from += 9000) { // a frame holds 64 KB
+            const size_t n = std::min<size_t>(9000, s.pts.size() - from);
+            const std::string_view raw(reinterpret_cast<const char*>(s.pts.data() + from), n * sizeof(float));
+            out.push_back(json{{"ink", "add"}, {"at", i}, {"rgb", s.rgb}, {"highlighter", s.highlighter}, {"pts", base64(raw)}, {"more", from + n < s.pts.size()}}.dump());
+        }
+    }
+    out.push_back(json{{"ink", "show"}, {"width", width}}.dump());
+    return out;
+}
+
 // SecureChannel
 
 std::optional<std::string> SecureChannel::derive(const crypto::Key& mine, std::string_view phone, std::string_view phoneNonce, std::string_view myNonce) {
@@ -248,7 +268,9 @@ void Link::pump() {
         if (!s.dead && now - s.seen > std::chrono::seconds(6)) drop(s);
         if (!s.dead && !s.refused && s.channel && now - s.pinged > std::chrono::seconds(2)) { s.pinged = now; send(s, ""); }
         if (!s.dead) flush(s);
+        if (!s.dead && s.out.size() > 64u << 20) drop(s); // it asks but doesn't read
     }
+    if (!secret.empty() && now - secretSince > std::chrono::minutes(5)) { startPairing(); model.refresh(); } // a photo of the code is soon worthless
     std::erase_if(sessions, [](auto& s) { return s->dead; });
     model.tick();
     timeout = model.mode() == Mode::page ? 500 : 100;
@@ -263,7 +285,10 @@ void Link::accept() {
         socklen_t size = sizeof from;
         const intptr_t c = intptr_t(::accept(listener, reinterpret_cast<sockaddr*>(&from), &size));
         if (c < 0) return;
-        if (sessions.size() >= 8 || !isLocal(ntohl(from.sin_addr.s_addr))) { closeSocket(c); continue; }
+        if (!isLocal(ntohl(from.sin_addr.s_addr))) { closeSocket(c); continue; }
+        // Strangers holding connections open mustn't keep the real phone out.
+        if (std::count_if(sessions.begin(), sessions.end(), [](auto& s) { return !s->dead; }) >= 8)
+            drop(**std::find_if(sessions.begin(), sessions.end(), [this](auto& s) { return !s->dead && s.get() != active; }));
         nonBlocking(c);
         const int on = 1;
         setsockopt(c, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
@@ -292,7 +317,7 @@ bool Link::consume(Session& s) {
         if (end >= 512 || !greet(s, std::string_view(s.in).substr(0, end))) return false;
         used = end + 1;
     }
-    while (s.in.size() - used >= 2 && !s.dead) {
+    while (s.in.size() - used >= 2 && !s.dead && !s.refused) {
         const size_t n = size_t(uint8_t(s.in[used])) << 8 | uint8_t(s.in[used + 1]);
         if (n < 16) return false;
         if (s.in.size() - used < 2 + n) break;
@@ -300,8 +325,9 @@ bool Link::consume(Session& s) {
         if (!plain) return false;
         used += 2 + n;
         s.seen = Clock::now();
-        if (!s.refused) received(s, *plain);
+        received(s, *plain);
     }
+    if (s.refused) used = s.in.size(); // nothing it says counts any more, not even as a sign of life
     s.in.erase(0, used);
     return true;
 }
@@ -344,7 +370,37 @@ void Link::received(Session& s, const std::string& text) {
         else if (active && active->phoneKey != s.phoneKey) return refuse(s, "busy");
         activate(s);
     }
-    for (auto l : lines) model.apply(l);
+    for (auto l : lines) {
+        if (l == "i") { if (!s.ink) { s.ink.emplace(); syncInk(); } }
+        else if (l.starts_with("p ")) answer(s, l);
+        else model.apply(l);
+    }
+}
+
+/// The phone measures the time there and back, and tells us the last one: "p ID MILLISECONDS"
+void Link::answer(Session& s, std::string_view line) {
+    const auto f = split(line, ' ');
+    int n[2];
+    if (f.size() != 3) return;
+    for (int i = 0; i < 2; i++) {
+        const auto word = f[size_t(i) + 1];
+        const auto [end, error] = std::from_chars(word.data(), word.data() + word.size(), n[i]);
+        if (error != std::errc() || end != word.data() + word.size()) return;
+    }
+    if (n[0] < 0 || n[0] > 9999) return;
+    send(s, nlohmann::json{{"pong", n[0]}}.dump());
+    if (n[1] > 0) model.showDelay(n[1]);
+}
+
+void Link::syncInk() {
+    if (!active || !active->ink) return;
+    Session& s = *active;
+    const Ink now = model.phoneInk();
+    const double width = model.phoneWidth();
+    if (now == *s.ink && width == s.width) return;
+    for (auto& f : inkFrames(*s.ink, now, width)) send(s, f);
+    s.ink = now;
+    s.width = width;
 }
 
 /// One phone at a time. A reconnecting phone replaces its own dead connection.
@@ -352,6 +408,7 @@ void Link::activate(Session& s) {
     if (active) drop(*active);
     active = &s;
     model.phone = s.name;
+    model.delay = 0;
     lastState.clear();
     iconsSent.clear();
     push();
@@ -397,6 +454,7 @@ void Link::refuse(Session& s, std::string_view reason) {
 
 void Link::startPairing() {
     secret = base64(crypto::random(16));
+    secretSince = Clock::now();
     code = "PHONEPEN1|" + base64(key.pub) + "|" + secret + "|";
     for (auto& a : addresses()) code += (code.back() == '|' ? "" : ",") + a; // for networks where the phone can't find us by name
 }
@@ -414,7 +472,10 @@ void Link::forgetPhones() {
 }
 
 void Link::push() {
+    if (wasNotes && model.mode() != Mode::page) stopPairing(); // the window with the code goes away
+    wasNotes = model.mode() == Mode::page;
     if (!active) return;
+    syncInk();
     auto state = model.state();
     if (state == lastState) return;
     lastState = std::move(state);

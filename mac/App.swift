@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     static let folder = URL.applicationSupportDirectory.appendingPathComponent("PhonePen")
     let model = Model(folder: folder)
+    let updates = Updates()
     private(set) var link: Link?
     var openMain: () -> Void = {}
 
@@ -21,6 +22,7 @@ import UniformTypeIdentifiers
             link = try Link(model: model, folder: Self.folder)
             if link!.paired.isEmpty { link!.startPairing() }
         } catch { model.report("Can't listen for the phone: \(error.localizedDescription)") }
+        updates.start()
         // Quit has to work while the pairing code is open
         NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { note in
             let window = note.object as? NSWindow
@@ -87,6 +89,7 @@ struct PhonePenApp: App {
                     Button("Previous Page") { model.command(["prev"]) }.keyboardShortcut("[").disabled(!model.canPrev)
                     Button("Next Page") { model.command(["next"]) }.keyboardShortcut("]").disabled(!model.canNext)
                 }
+                CommandGroup(after: .appInfo) { Button("Check for Updates…") { delegate.showWindow(); delegate.updates.checkNow() } }
                 CommandGroup(after: .appSettings) { Button("Pair a Phone…") { delegate.pair() } }
                 CommandMenu("Pen") {
                     ForEach(Array(Mode.allCases.enumerated()), id: \.element) { i, m in
@@ -112,6 +115,10 @@ struct PhonePenApp: App {
     do { try Render.pdf(model.pages).write(to: url, options: .atomic) } catch {
         model.report("The PDF couldn't be saved: \(error.localizedDescription)")
     }
+}
+
+private extension Model {
+    var connection: String { phoneName.map { "Connected to \($0)" } ?? "Waiting for phone" }
 }
 
 private extension Mode {
@@ -160,7 +167,7 @@ private struct MenuContent: View {
     let delegate: AppDelegate
 
     var body: some View {
-        Text(model.phoneName.map { "Connected to \($0)" } ?? "Waiting for phone")
+        Text(model.connection + (model.delay.map { " · \($0) ms" } ?? ""))
         Divider()
         Button("Notes") { model.command(["mode", "page"]) }
         targets("Draw on", .screen)
@@ -172,6 +179,7 @@ private struct MenuContent: View {
             Button("Stop Drawing on Screen") { model.command(["mode", "page"]) }
         }
         Divider()
+        if let new = delegate.updates.available { Button("Get PhonePen \(new)…") { delegate.updates.open() } }
         Button("Show PhonePen") { delegate.showWindow() }
         Button("Pair a Phone…") { delegate.pair() }
         Button("Quit PhonePen") { NSApp.terminate(nil) }
@@ -229,11 +237,13 @@ struct ContentView: View {
     let model: Model
     let delegate: AppDelegate
     @State private var copied = false
+    @State private var deleting = "" // the id of the page
     @State private var confirmDelete = false
     @State private var guide = false
 
     var body: some View {
         VStack(spacing: 0) {
+            if delegate.updates.text != nil { UpdateBanner(updates: delegate.updates) }
             if model.mode != .page { ModeBanner(model: model, delegate: delegate) }
             Canvas(view: model.canvas)
                 .accessibilityLabel("Page \(model.current + 1)")
@@ -243,13 +253,14 @@ struct ContentView: View {
         .frame(minWidth: 760, minHeight: 460)
         .background(Color(nsColor: .underPageBackgroundColor).opacity(0.35))
         .navigationTitle("PhonePen")
-        .navigationSubtitle(model.phoneName.map { "Connected to \($0)" } ?? "Waiting for phone")
+        .navigationSubtitle(model.connection)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button("Previous page", systemImage: "chevron.left") { model.command(["prev"]) }.disabled(!model.canPrev)
                 Text("\(model.current + 1) of \(model.pages.count)").monospacedDigit().foregroundStyle(.secondary).padding(.horizontal, 4)
                 Button("Next page", systemImage: "chevron.right") { model.command(["next"]) }.disabled(!model.canNext)
             }
+            if model.phoneName != nil, let ms = model.delay { ToolbarItem(placement: .navigation) { Signal(ms: ms) } }
             ToolbarItem(placement: .principal) {
                 Picker("Mode", selection: Binding(get: { model.mode }, set: { model.command(["mode", $0.rawValue]) })) {
                     ForEach(Mode.allCases, id: \.self) { Label($0.title, systemImage: $0.icon).labelStyle(.titleAndIcon).tag($0) }
@@ -270,7 +281,7 @@ struct ContentView: View {
                     Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
                 }
                 Button("Export as PDF", systemImage: "square.and.arrow.up") { exportPDF(model) }
-                Button("Delete page", systemImage: "trash") { confirmDelete = true }.disabled(model.mode != .page)
+                Button("Delete page", systemImage: "trash") { deleting = model.page.id.uuidString; confirmDelete = true }.disabled(model.mode != .page)
                 Button("How to use the pen", systemImage: "info.circle") { guide = true }
                     .popover(isPresented: $guide, arrowEdge: .bottom) { Guide() }
             }
@@ -279,7 +290,7 @@ struct ContentView: View {
             PairingSheet(code: model.pairingCode ?? "", link: delegate.link)
         }
         .confirmationDialog("Delete this page?", isPresented: $confirmDelete) {
-            Button("Delete Page", role: .destructive) { model.command(["delete"]) }
+            Button("Delete Page", role: .destructive) { model.command(["delete", deleting]) }
         } message: { Text("This can’t be undone.") }
         .alert("PhonePen", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.report(nil) } })) {
             Button("OK") {}
@@ -344,6 +355,45 @@ private struct ConnectHint: View {
     }
 }
 
+/// How good the connection to the phone is: bars like a phone's own signal, and the time there and back.
+private struct Signal: View {
+    let ms: Int
+
+    var body: some View {
+        let bars = Model.bars(ms)
+        HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(0..<4) { i in
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(i >= bars ? Color.secondary.opacity(0.3) : bars == 1 ? .red : bars == 2 ? .orange : .green)
+                        .frame(width: 3.5, height: 4 + CGFloat(i) * 3)
+                }
+            }
+            Text("\(ms) ms").monospacedDigit().foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 8)
+        .help("Connection to your phone")
+        .accessibilityElement()
+        .accessibilityLabel("Connection to your phone: \(bars) of 4, \(ms) milliseconds")
+    }
+}
+
+private struct UpdateBanner: View {
+    let updates: Updates
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle")
+            Text(updates.text ?? "")
+            Spacer()
+            Button(updates.available == nil ? "OK" : "Later") { updates.dismiss() }
+            if updates.available != nil { Button("Get Update") { updates.open() }.buttonStyle(.borderedProminent) }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Color.accentColor.opacity(0.14))
+    }
+}
+
 private struct ModeBanner: View {
     let model: Model
     let delegate: AppDelegate
@@ -372,6 +422,29 @@ private struct ModeBanner: View {
     }
 }
 
+/// The system's colour panel, for the user's own colour.
+@MainActor private final class ColorPanel: NSObject {
+    static let shared = ColorPanel()
+    private weak var model: Model?
+
+    func show(_ model: Model) {
+        self.model = nil // setting the colour below isn't a choice
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = false
+        panel.setTarget(self)
+        panel.setAction(#selector(picked))
+        panel.color = Render.color(model.inkColor, dark: false)
+        self.model = model
+        panel.orderFront(nil)
+    }
+
+    @objc private func picked(_ panel: NSColorPanel) {
+        guard let c = panel.color.usingColorSpace(.sRGB) else { return }
+        let rgb = [c.redComponent, c.greenComponent, c.blueComponent].reduce(0) { $0 << 8 | Int((min(max($1, 0), 1) * 255).rounded()) }
+        if let model, rgb != model.inkColor { model.command(["rgb", String(format: "%06X", rgb)]) }
+    }
+}
+
 private struct ToolBar: View {
     let model: Model
 
@@ -383,9 +456,15 @@ private struct ToolBar: View {
             Divider().frame(height: 22).padding(.horizontal, 4)
             ForEach(Array(model.palette.enumerated()), id: \.offset) { i, rgb in
                 let on = model.tool != .eraser && model.colorIndex == i
-                button("Colour \(i + 1)", on: false) { model.command(["color", "\(i)"]) } label: {
+                button(i == 4 ? "Any colour" : "Colour \(i + 1)", on: false) {
+                    model.command(["color", "\(i)"])
+                    if i == 4 { ColorPanel.shared.show(model) }
+                } label: {
                     Circle().fill(Color(nsColor: Render.color(rgb, dark: false)))
-                        .overlay { Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 1) }
+                        .overlay {
+                            if i == 4 { Circle().strokeBorder(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .pink, .red], center: .center), lineWidth: 4) }
+                            else { Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 1) }
+                        }
                         .frame(width: 20, height: 20)
                         .padding(4)
                         .overlay { if on { Circle().strokeBorder(Color.accentColor, lineWidth: 2) } }

@@ -12,6 +12,7 @@
 #include <shlobj.h>
 #include <wincodec.h>
 #include <windns.h>
+#include <winhttp.h>
 #include "../core/app.hpp"
 #include "../core/check.hpp"
 #include "resource.h"
@@ -261,6 +262,18 @@ struct WindowsDesktop final : Desktop {
         auto* p = new std::function<void()>(std::move(f));
         if (!PostMessageW(window, WM_RUN, 0, LPARAM(p))) delete p;
     }
+    std::optional<int> pickColor(int now) override {
+        static COLORREF own[16] = {};
+        CHOOSECOLORW c{};
+        c.lStructSize = sizeof c;
+        c.hwndOwner = window;
+        c.rgbResult = RGB(now >> 16 & 255, now >> 8 & 255, now & 255);
+        c.lpCustColors = own;
+        c.Flags = CC_RGBINIT | CC_FULLOPEN;
+        if (!ChooseColorW(&c)) return {};
+        return GetRValue(c.rgbResult) << 16 | GetGValue(c.rgbResult) << 8 | GetBValue(c.rgbResult);
+    }
+    void openLink(const std::string& url) override { ShellExecuteW(window, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
 
     // Menus
 
@@ -490,8 +503,41 @@ private:
 
 } // namespace
 
+std::optional<std::string> pp::fetch(const std::string& url, const std::atomic<bool>& stop) {
+    struct Handle {
+        HINTERNET h;
+        ~Handle() { if (h) WinHttpCloseHandle(h); }
+    };
+    const auto address = wide(url);
+    wchar_t host[256] = {}, path[1024] = {};
+    URL_COMPONENTS u{};
+    u.dwStructSize = sizeof u;
+    u.lpszHostName = host;
+    u.dwHostNameLength = 256;
+    u.lpszUrlPath = path;
+    u.dwUrlPathLength = 1024;
+    if (!WinHttpCrackUrl(address.c_str(), 0, 0, &u)) return {};
+    const Handle session{WinHttpOpen(L"PhonePen", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    if (!session.h) return {};
+    WinHttpSetTimeouts(session.h, 2000, 2000, 2000, 2000);
+    const Handle server{WinHttpConnect(session.h, host, u.nPort, 0)};
+    if (!server.h) return {};
+    const Handle request{WinHttpOpenRequest(server.h, L"GET", path, nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH)};
+    DWORD status = 0, size = sizeof status;
+    if (!request.h || !WinHttpSendRequest(request.h, nullptr, 0, nullptr, 0, 0, 0) || !WinHttpReceiveResponse(request.h, nullptr) ||
+        !WinHttpQueryHeaders(request.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &size, nullptr) || status != 200) return {};
+    std::string out;
+    char part[4096];
+    for (DWORD n = 0; !stop && out.size() < 65536; out.append(part, n)) {
+        if (!WinHttpReadData(request.h, part, sizeof part, &n)) return {};
+        if (!n) return out;
+    }
+    return {};
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int show) {
     if (std::wstring_view(arguments) == L"--selfcheck") { selfCheck(); return 0; }
+    if (std::wstring_view(arguments) == L"--updates") { std::atomic<bool> stop = false; std::puts(fetch(versionsURL, stop).value_or("no answer").c_str()); return 0; } // prints what the update check gets
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
     // A second start brings the first one forward.
     const HANDLE only = CreateMutexW(nullptr, FALSE, L"Local\\PhonePen");

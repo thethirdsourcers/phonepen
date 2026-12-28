@@ -38,6 +38,15 @@ class ScannerView(context: Context, private val onText: (String) -> Unit, privat
         holder.addCallback(this)
     }
 
+    /** As large as fits, in the camera's shape for the way the phone is held. */
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val screen = resources.displayMetrics
+        val upright = screen.heightPixels > screen.widthPixels
+        val ratio = if (upright) H.toFloat() / W else W.toFloat() / H
+        val height = minOf(screen.heightPixels * 0.55f, screen.widthPixels * 0.7f / ratio)
+        setMeasuredDimension((height * ratio).toInt(), height.toInt())
+    }
+
     override fun surfaceCreated(h: SurfaceHolder) {}
 
     override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
