@@ -76,6 +76,7 @@ On Windows `%LOCALAPPDATA%\PhonePen`, on Linux `~/.local/share/phonepen`; the ke
 - Pair a Phone > Forget Paired Phones removes all phones, at once.
 - The Mac sends its screen to the phone only after you turn that on (the eye button, while drawing on a screen), encrypted like
   everything else. It's off at every start, macOS asks for its Screen Recording permission first, and nothing is recorded or stored.
+  Once macOS allows it, any paired phone can turn it on, also with nobody at the Mac, and it stays on until it's turned off or PhonePen quits.
 - Checking for a new version only reads a number from the website over HTTPS. The apps never download or install anything themselves.
 - What this doesn't protect against: programs already running as you on the same computer (they can read the key file), and someone who
   steals a device's key can decrypt connections they recorded earlier. The names of the phone and the computer are visible on the network.
