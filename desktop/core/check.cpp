@@ -3,7 +3,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <nlohmann/json.hpp>
 
 // The same cases as mac/SelfCheck.swift, plus encryption against values made with Apple's CryptoKit.
 
@@ -44,7 +46,7 @@ void checkModel(const std::filesystem::path& folder) {
     auto run = [](Model& m, std::initializer_list<const char*> lines) { for (auto l : lines) m.apply(l); };
     {
         Model m(sys, folder);
-        run(m, {"m 1 1 1", "s 2000 1000", "d 100 100 0.5 0", "m 300 100 0.5", "m 1 2", "m nan 1 1", "m inf 1 1", "m 0x1 1 1", "m 1 1e9 1", "m 1 1 1x", "junk", "", "c", "c color 9", "u"});
+        run(m, {"m 1 1 1", "s 2000 1000", "d 100 100 0.5 0", "m 300 100 0.5", "m 1 2", "m nan 1 1", "m inf 1 1", "m 0x1 1 1", "m 1 1e9 1", "m 1 1 1x", "junk", "", "c", "c color 9", "c rgb 12345", "c rgb -12345", "c rgb 12345G", "c rgb", "u"});
         CHECK(m.page().size == Size{2000, 1000});
         CHECK(m.page().ink.size() == 1 && m.page().ink[0]->pts.size() == 6);
 
@@ -108,6 +110,36 @@ void checkModel(const std::filesystem::path& folder) {
     CHECK(kept);
 }
 
+void checkInk() {
+    Ink ink;
+    for (int n = 0; n < 6; n++) {
+        auto s = std::make_shared<Stroke>(Stroke{n, n == 2, {}});
+        for (int i = 0; i < (n == 3 ? 10'000 : 4); i++) s->add({double(i % 900), n * 10.0}, 4);
+        ink.push_back(s);
+    }
+    const auto part = [&](std::initializer_list<int> which) { Ink out; for (int i : which) out.push_back(ink[size_t(i)]); return out; };
+    for (auto& [old, now] : std::vector<std::pair<Ink, Ink>>{{{}, ink}, {ink, {}}, {ink, ink}, {ink, part({0, 4})}, {part({1, 5}), ink}, {part({0, 1, 2}), part({2, 3, 4, 5})}}) {
+        std::vector<std::vector<float>> got;
+        for (auto& s : old) got.push_back(s->pts);
+        std::string raw;
+        for (auto& f : inkFrames(old, now, 900)) {
+            CHECK(f.size() <= 65535 - 16);
+            const auto j = nlohmann::json::parse(f);
+            if (j["ink"] == "cut") got.erase(got.begin() + j["at"].get<int>(), got.begin() + j["at"].get<int>() + j["drop"].get<int>());
+            if (j["ink"] != "add") continue;
+            raw += *unbase64(j["pts"].get<std::string>());
+            if (j["more"]) continue;
+            std::vector<float> pts(raw.size() / sizeof(float));
+            std::memcpy(pts.data(), raw.data(), raw.size());
+            got.insert(got.begin() + j["at"].get<int>(), pts);
+            raw.clear();
+        }
+        CHECK(got.size() == now.size());
+        for (size_t i = 0; i < got.size(); i++) CHECK(got[i] == now[i]->pts);
+    }
+    CHECK(newer("1.10.0", "1.9.2") && newer("2.0", "1.9.9") && !newer("1.2.0", "1.2.0") && !newer("1.1.9", "1.2.0") && !newer("new", "1.0.0") && !newer("", "1.0.0"));
+}
+
 void checkLink() {
     const crypto::Key mine{
         unhex("04515c3d6eb9e396b904d3feca7f54fdcd0cc1e997bf375dca515ad0a6c3b4035f4536be3a50f318fbf9a5475902a221502bef0d57e08c53b2cc0a56f17d9f9354"),
@@ -142,6 +174,7 @@ void selfCheck() {
     const auto folder = std::filesystem::temp_directory_path() / ("phonepen-check-" + std::to_string(uint8_t(crypto::random(1)[0])) + std::to_string(uint8_t(crypto::random(1)[0])));
     std::filesystem::remove_all(folder);
     checkLink();
+    checkInk();
     checkModel(folder);
     std::filesystem::remove_all(folder);
     std::puts("selfcheck ok");

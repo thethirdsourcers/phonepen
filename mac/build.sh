@@ -31,7 +31,7 @@ P
 sed -i '' "s/>VERSION</>$(cat ../VERSION)</" "$app/Info.plist"
 set --
 for arch in ${ARCHS:-$(uname -m)}; do
-  swiftc -O -swift-version 5 -target "$arch-apple-macos14.0" App.swift Targets.swift Model.swift Canvas.swift Pointer.swift Link.swift SelfCheck.swift -o "build/PhonePen-$arch"
+  swiftc -O -swift-version 5 -target "$arch-apple-macos14.0" App.swift Targets.swift Model.swift Canvas.swift Pointer.swift Link.swift Updates.swift SelfCheck.swift -o "build/PhonePen-$arch"
   set -- "$@" "build/PhonePen-$arch"
 done
 lipo -create "$@" -output "$app/MacOS/PhonePen"

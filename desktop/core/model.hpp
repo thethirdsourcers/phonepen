@@ -1,5 +1,6 @@
 #pragma once
 #include "ink.hpp"
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -81,7 +82,7 @@ public:
     const std::vector<Target>& targets() const { return targets_; }
     void refreshTargets() { targets_ = system.targets(); }
     std::string icon(const std::string& id) { return system.icon(id); }
-    const int* palette() const; // 4 colours
+    const std::array<int, 5>& palette() const { return tool_ == Tool::highlighter ? highlighterColors_ : penColors_; }
     int colorIndex() const { return tool_ == Tool::highlighter ? highlighterColor_ : penColor_; }
     bool canUndo() const { return mode_ != Mode::mouse && has(undo_); }
     bool canRedo() const { return mode_ != Mode::mouse && has(redo_); }
@@ -89,10 +90,18 @@ public:
     bool canNext() const { return mode_ == Mode::page && (current_ + 1 < pages_.size() || !page().ink.empty()); }
     const Ink& overlayInk() const { return overlayInk_; }
     Size overlaySize() const { return overlaySize_; }
+    /// What the phone shows under its pen.
+    Ink phoneInk() const { return mode_ == Mode::mouse ? Ink{} : mode_ == Mode::screen ? overlayInk_ : page().ink; }
+    double phoneWidth() const { return surface().w; }
+    void showDelay(int ms) { if (ms != delay) { delay = ms; refresh(); } }
+    void refresh() { system.redraw(false); } // draws the window again, not the ink over the screen
+    /// The connection as bars, 1 to 4. The same limits as on the phone.
+    int bars() const { return delay < 20 ? 4 : delay < 40 ? 3 : delay < 80 ? 2 : 1; }
     const std::optional<Stroke>& live() const { return live_; }
     const std::optional<Dot>& dot() const { return dot_; }
 
     std::string phone;   // empty when none is connected
+    int delay = 0;       // to the phone and back, in milliseconds; 0 while not known
     std::string problem; // shown until dismissed
 
 private:
@@ -106,6 +115,8 @@ private:
     size_t current_ = 0;
     Tool tool_ = Tool::pen;
     Mode mode_ = Mode::page;
+    // The last one is the user's own: "c rgb RRGGBB" changes it.
+    std::array<int, 5> penColors_{0x000000, 0xE53935, 0x1E66F5, 0x2E9E44, 0x8E44AD}, highlighterColors_{0xFFD60A, 0x7CE38B, 0xFF8AC4, 0x7CC4FF, 0xFFA94D};
     int penColor_ = 0, highlighterColor_ = 0;
     int sizes_[3] = {3, 4, 5}; // 0...10, each tool keeps its own
     std::vector<Target> targets_;
@@ -136,7 +147,7 @@ private:
     Ink& ink() { return mode_ == Mode::screen ? overlayInk_ : pages_[current_].ink; }
     std::string surfaceID() const { return mode_ == Mode::screen ? "overlay" : page().id; }
     Size surface() const { return mode_ == Mode::page ? page().size : overlaySize_; }
-    int inkRGB() const { return palette()[colorIndex()]; }
+    int inkRGB() const { return palette()[size_t(colorIndex())]; }
     double inkWidth(double pressure) const;
     double eraserRadius() const;
     double toolWidth() const { return tool_ == Tool::eraser ? eraserRadius() * 2 : inkWidth(0.4); }

@@ -23,7 +23,7 @@ sleep 2
 picture 1-pairing
 code=$(zbarimg -q --raw "$out/1-pairing.png") # the code on screen has to be readable by a camera
 phone pair "$code"
-picture 2-page
+phone run "p 1 30" "sleep 1.2" & sleep 0.8; picture 2-page; wait $! # with signal bars
 phone run "c mode screen d0" "sleep 0.5" "wave 400 300 1500 300" "h 1300 900" "state mode=screen" "sleep 0.3" print & sleep 2.2; picture 3-screen; wait $!
 xdotool mousemove 700 400 click 1 # goes through the ink to the window below
 [ "$(xdotool getactivewindow getwindowname)" = Editor ]

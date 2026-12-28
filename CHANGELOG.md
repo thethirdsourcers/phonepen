@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0
+
+- **Your ink shows on the phone too**, under the pen.
+- **Any colour you like:** the swatch with the rainbow around it opens a colour picker, for the pen and the highlighter.
+- **Scan the QR code upright.** The phone only turns sideways to write.
+- **Signal bars** on the phone and the computer show how good the connection between them is right now.
+- **Kinder to the battery:** the phone's screen may turn off when no computer is connected, or after ten minutes without the pen.
+- **All apps tell you when a new version is out.** They only tell: you download it yourself.
+- **Safer:** a scanned code goes only to the computer it came from, and changes every 5 minutes. Other devices on the Wi-Fi can no longer
+  keep your phone from connecting. Broken messages end the connection instead of the app.
+- Delete Page deletes the page you confirmed, even if the phone turned the page meanwhile.
+- The phone app says "computer" where it said "Mac".
+- The Windows and Linux apps still haven't been tried with a real pen.
+  Something doesn't work? [Tell us](https://github.com/thethirdsourcers/phonepen/issues).
+
+Old and new versions work together. The ink on the phone and the connection need 1.2.0 on both.
+
 ## 1.1.0
 
 PhonePen for Windows and Linux.

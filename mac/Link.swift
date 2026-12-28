@@ -2,6 +2,30 @@ import CryptoKit
 import Foundation
 import Network
 
+/// The change from one version of the ink to the next, in frames the phone can take: cut some strokes out, add others, show the result.
+enum InkFrames {
+    private struct Cut: Encodable { var ink = "cut", at: Int, drop: Int }
+    private struct Add: Encodable { var ink = "add", at: Int, rgb: Int, highlighter: Bool, pts: Data, more: Bool }
+    private struct Show: Encodable { var ink = "show", width: Double }
+
+    static func make(from old: [Stroke], to new: [Stroke], width: CGFloat) -> [Data] {
+        let most = min(old.count, new.count)
+        var head = 0, tail = 0
+        while head < most, old[head] == new[head] { head += 1 }
+        while tail < most - head, old[old.count - 1 - tail] == new[new.count - 1 - tail] { tail += 1 }
+        let json = JSONEncoder()
+        var out = [try! json.encode(Cut(at: head, drop: old.count - head - tail))]
+        for i in head..<(new.count - tail) {
+            let s = new[i]
+            for from in stride(from: 0, to: s.pts.count, by: 9000) { // a frame holds 64 KB
+                let part = s.pts[from..<min(from + 9000, s.pts.count)]
+                out.append(try! json.encode(Add(at: i, rgb: s.rgb, highlighter: s.highlighter, pts: part.withUnsafeBytes { Data($0) }, more: from + 9000 < s.pts.count)))
+            }
+        }
+        return out + [try! json.encode(Show(width: width))]
+    }
+}
+
 /// Encrypts one connection. Both sides prove who they are by holding the private half of the key exchanged with the QR code.
 struct SecureChannel {
     private let sendKey, receiveKey: SymmetricKey
@@ -38,7 +62,10 @@ struct SecureChannel {
     let conn: NWConnection
     var channel: SecureChannel?
     var phoneKey = Data(), name = ""
+    /// The ink the phone has, once it asked for it. Phones before 1.2.0 don't, and couldn't read it.
+    var ink: (strokes: [Stroke], width: CGFloat)?
     private var refused = false
+    private var unsent = 0 // bytes
     var lastSeen = Date()
     private var buffer = Data()
     private unowned let link: Link
@@ -67,14 +94,15 @@ struct SecureChannel {
             buffer = Data(buffer[(end + 1)...])
             guard greet(line) else { return false }
         }
-        while buffer.count >= 2 {
+        while !refused, buffer.count >= 2 {
             let n = Int(buffer[0]) << 8 | Int(buffer[1])
             guard buffer.count >= 2 + n else { break }
             guard n >= 16, let plain = try? channel!.open(Data(buffer[2..<(2 + n)])) else { return false }
             buffer = Data(buffer[(2 + n)...])
             lastSeen = Date()
-            if !refused { link.received(String(decoding: plain, as: UTF8.self), from: self) }
+            link.received(String(decoding: plain, as: UTF8.self), from: self)
         }
+        if refused { buffer = Data() } // nothing it says counts any more, not even as a sign of life
         return true
     }
 
@@ -96,8 +124,10 @@ struct SecureChannel {
     func send(_ plain: Data, then: @escaping @MainActor () -> Void = {}) {
         // Checked before sealing: a sealed frame that isn't sent would put the two counters out of step.
         guard plain.count <= 65535 - 16, let sealed = try? channel?.seal(plain) else { return }
+        unsent += sealed.count
+        if unsent > 64 << 20 { return link.drop(self) } // it asks but doesn't read
         conn.send(content: Data([UInt8(sealed.count >> 8), UInt8(sealed.count & 255)]) + sealed,
-                  completion: .contentProcessed { _ in MainActor.assumeIsolated { then() } })
+                  completion: .contentProcessed { [weak self] _ in MainActor.assumeIsolated { self?.unsent -= sealed.count; then() } })
     }
 
     /// Tells the phone why, then hangs up.
@@ -115,6 +145,8 @@ struct SecureChannel {
     private var sessions: [Session] = []
     private var active: Session?
     private var secret: String? // in the QR code; works once, while the code is on screen
+    private var secretSince = Date()
+    private var wasNotes = true
     private var lastState: PadState?
     private var iconsSent: Set<String> = [] // on this connection
     private var timer: Timer?
@@ -140,7 +172,9 @@ struct SecureChannel {
         l.service = NWListener.Service(type: "_phonepen._tcp")
         l.newConnectionHandler = { [weak self] c in
             MainActor.assumeIsolated {
-                guard let self, self.sessions.count < 8 else { return c.cancel() }
+                guard let self else { return c.cancel() }
+                // Strangers holding connections open mustn't keep the real phone out.
+                if self.sessions.count >= 8, let oldest = self.sessions.first(where: { $0 !== self.active }) { self.drop(oldest) }
                 self.sessions.append(Session(c, link: self))
             }
         }
@@ -156,6 +190,7 @@ struct SecureChannel {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                if self.secret != nil, self.secretSince.timeIntervalSinceNow < -300 { self.startPairing() } // a photo of the code is soon worthless
                 for s in self.sessions { if s.lastSeen.timeIntervalSinceNow < -6 { self.drop(s) } else { s.send(Data()) } }
             }
         }
@@ -169,6 +204,7 @@ struct SecureChannel {
     func startPairing() {
         let new = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }.base64EncodedString()
         secret = new
+        secretSince = Date()
         let addresses = Self.addresses().joined(separator: ",") // for networks where the phone can't find the Mac by name
         model.pairingCode = "PHONEPEN1|\(key.publicKey.x963Representation.base64EncodedString())|\(new)|\(addresses)"
     }
@@ -180,7 +216,9 @@ struct SecureChannel {
 
     func forgetPhones() {
         paired = []
-        active?.refuse("unpaired")
+        guard let s = active else { return }
+        deactivate() // at once, whether or not the phone listens
+        s.refuse("unpaired")
     }
 
     /// A frame that decrypts proves the phone holds the key it announced.
@@ -199,7 +237,25 @@ struct SecureChannel {
             }
             activate(s)
         }
-        lines.forEach(model.apply)
+        for line in lines {
+            if line == "i" { if s.ink == nil { s.ink = ([], 0); syncInk() } } else if line.hasPrefix("p ") { answer(line, to: s) } else { model.apply(line) }
+        }
+    }
+
+    /// The phone measures the time there and back, and tells us the last one: "p ID MILLISECONDS"
+    private func answer(_ line: Substring, to s: Session) {
+        let n = line.split(separator: " ").dropFirst().compactMap { Int($0) }
+        guard n.count == 2, 0...9999 ~= n[0] else { return }
+        s.send(Data(#"{"pong":\#(n[0])}"#.utf8))
+        if n[1] > 0 { model.delay = n[1] }
+    }
+
+    private func syncInk() {
+        guard let s = active, let had = s.ink else { return }
+        let now = model.phoneInk
+        guard now.strokes != had.strokes || now.width != had.width else { return }
+        s.ink = now
+        InkFrames.make(from: had.strokes, to: now.strokes, width: now.width).forEach { s.send($0) }
     }
 
     /// One phone at a time. A reconnecting phone replaces its own dead connection.
@@ -209,6 +265,7 @@ struct SecureChannel {
         if let old { drop(old) }
         model.penUp()
         model.phoneName = s.name
+        model.delay = nil
         lastState = nil
         iconsSent = []
         push(model.state)
@@ -217,15 +274,20 @@ struct SecureChannel {
     fileprivate func drop(_ s: Session) {
         s.conn.cancel()
         sessions.removeAll { $0 === s }
-        if active === s {
-            active = nil
-            model.penUp()
-            model.hover(nil)
-            model.phoneName = nil
-        }
+        if active === s { deactivate() }
+    }
+
+    private func deactivate() {
+        active = nil
+        model.penUp()
+        model.hover(nil)
+        model.phoneName = nil
     }
 
     private func push(_ state: PadState) {
+        defer { syncInk() }
+        if wasNotes, state.mode != Mode.page.rawValue { stopPairing() } // the window with the code goes away
+        wasNotes = state.mode == Mode.page.rawValue
         guard let active, state != lastState, let json = try? JSONEncoder().encode(state) else { return }
         lastState = state
         active.send(json)

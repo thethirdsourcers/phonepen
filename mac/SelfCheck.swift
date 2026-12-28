@@ -21,6 +21,14 @@ import CryptoKit
     precondition(m.page.strokes.isEmpty && !m.canUndo)
     run(m, "c redo", "c clear", "c undo")
     precondition(m.page.strokes.count == 1)
+    run(m, "c tool eraser", "c rgb 12AB9F")
+    precondition(m.tool == .pen && m.inkColor == 0x12AB9F && m.colorIndex == 4)
+    run(m, "c rgb 12345", "c rgb -12345", "c rgb 12345G", "c rgb")
+    precondition(m.inkColor == 0x12AB9F)
+    run(m, "c color 0")
+    let strokes = m.page.strokes
+    run(m, "c delete \(UUID().uuidString)") // another page than the one that was confirmed
+    precondition(m.page.strokes == strokes)
 
     run(m, "c next", "c next") // adds one page, then stops: it's still blank
     precondition(m.pages.count == 2 && m.current == 1 && !m.canNext)
@@ -44,6 +52,34 @@ import CryptoKit
     for t in Targets.all() where t.app { precondition(Targets.icon(t.id)!.count * 4 / 3 < 60_000) } // has to fit in one frame
     var none: CGWindowID?
     if case .gone = Targets.place("a999999", window: &none) {} else { preconditionFailure() }
+
+    // What the phone is told, played back, is what the page holds.
+    func replay(_ old: [Stroke], _ frames: [Data]) -> [Stroke] {
+        var out = old, pts: [Float] = []
+        for f in frames {
+            precondition(f.count <= 65535 - 16)
+            let j = try! JSONSerialization.jsonObject(with: f) as! [String: Any], at = j["at"] as? Int ?? 0
+            if j["ink"] as! String == "cut" { out.removeSubrange(at..<(at + (j["drop"] as! Int))) }
+            guard j["ink"] as! String == "add" else { continue }
+            Data(base64Encoded: j["pts"] as! String)!.withUnsafeBytes { pts += Array($0.bindMemory(to: Float.self)) }
+            if j["more"] as! Bool { continue }
+            var s = Stroke(rgb: j["rgb"] as! Int, highlighter: j["highlighter"] as! Bool)
+            for i in stride(from: 0, to: pts.count, by: 3) { s.add(CGPoint(x: Double(pts[i]), y: Double(pts[i + 1])), width: Double(pts[i + 2])) }
+            out.insert(s, at: at)
+            pts = []
+        }
+        return out
+    }
+    let ink = (0..<6).map { n in
+        var s = Stroke(rgb: n, highlighter: n == 2)
+        for i in 0..<(n == 3 ? 10_000 : 4) { s.add(CGPoint(x: i % 900, y: n * 10), width: 4) }
+        return s
+    }
+    for (old, new) in [([], ink), (ink, []), (ink, ink), (ink, [ink[0], ink[4]]), ([ink[1], ink[5]], ink), (Array(ink[0..<3]), Array(ink[2..<6]))] {
+        precondition(replay(old, InkFrames.make(from: old, to: new, width: 900)) == new)
+    }
+    precondition(Updates.newer("1.10.0", than: "1.9.2") && Updates.newer("2.0", than: "1.9.9") && !Updates.newer("1.2.0", than: "1.2.0"))
+    precondition(!Updates.newer("1.1.9", than: "1.2.0") && !Updates.newer("new", than: "1.0.0") && !Updates.newer("", than: "1.0.0"))
 
     m.saveNow()
     let again = Model(folder: folder)

@@ -13,6 +13,9 @@ std::vector<std::string> addresses();
 std::string base64(std::string_view);
 std::optional<std::string> unbase64(std::string_view);
 
+/// The change from one version of the ink to the next, in frames the phone can take: cut some strokes out, add others, show the result.
+std::vector<std::string> inkFrames(const Ink& old, const Ink& now, double width);
+
 /// Encrypts one connection. Both sides prove who they are by holding the private half of the key exchanged with the QR code.
 /// `ours` is this computer's side; the self-check also plays the phone.
 class SecureChannel {
@@ -50,6 +53,9 @@ private:
         std::optional<SecureChannel> channel;
         Clock::time_point seen = Clock::now(), pinged = Clock::now();
         bool refused = false, dead = false;
+        /// The ink the phone has, once it asked for it. Phones before 1.2.0 don't, and couldn't read it.
+        std::optional<Ink> ink;
+        double width = 0;
     };
     struct Watch { intptr_t socket; bool write; };
 
@@ -63,6 +69,8 @@ private:
     std::vector<std::unique_ptr<Session>> sessions;
     Session* active = nullptr;
     std::string secret, code; // the secret works once, while the code is on screen
+    Clock::time_point secretSince{};
+    bool wasNotes = true;
     std::string lastState;
     std::set<std::string> iconsSent; // on this connection
     std::vector<Watch> watch; // handed over to the thread between pumps
@@ -86,6 +94,8 @@ private:
     void refuse(Session&, std::string_view reason);
     void drop(Session&);
     void push();
+    void syncInk();
+    void answer(Session&, std::string_view line);
 };
 
 } // namespace pp

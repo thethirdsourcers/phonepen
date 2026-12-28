@@ -7,6 +7,7 @@
 #include <avahi-glib/glib-watch.h>
 #include <cmath>
 #include <cstring>
+#include <curl/curl.h>
 #include <fcntl.h>
 #include <gdk/gdkx.h>
 #include <glib-unix.h>
@@ -430,6 +431,41 @@ struct LinuxDesktop final : Desktop {
     void post(std::function<void()> f) override {
         g_idle_add_full(G_PRIORITY_DEFAULT, +[](gpointer p) -> gboolean { (*static_cast<std::function<void()>*>(p))(); return G_SOURCE_REMOVE; },
                         new std::function<void()>(std::move(f)), +[](gpointer p) { delete static_cast<std::function<void()>*>(p); });
+    }
+
+    std::optional<int> pickColor(int now) override {
+        GtkWidget* d = gtk_color_chooser_dialog_new("Any Colour", GTK_WINDOW(window));
+        auto* chooser = GTK_COLOR_CHOOSER(d);
+        gtk_color_chooser_set_use_alpha(chooser, FALSE);
+        GdkRGBA c{(now >> 16 & 255) / 255.0, (now >> 8 & 255) / 255.0, (now & 255) / 255.0, 1};
+        gtk_color_chooser_set_rgba(chooser, &c);
+        const bool yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
+        gtk_color_chooser_get_rgba(chooser, &c);
+        gtk_widget_destroy(d);
+        if (!yes) return {};
+        return int(std::lround(c.red * 255)) << 16 | int(std::lround(c.green * 255)) << 8 | int(std::lround(c.blue * 255));
+    }
+    void openLink(const std::string& url) override { gtk_show_uri_on_window(GTK_WINDOW(window), url.c_str(), GDK_CURRENT_TIME, nullptr); }
+    std::optional<std::string> fetch(const std::string& url, const std::atomic<bool>& stop) override {
+        CURL* c = curl_easy_init();
+        if (!c) return {};
+        std::string out;
+        curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+        curl_easy_setopt(c, CURLOPT_USERAGENT, "PhonePen");
+        curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+        curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(c, CURLOPT_TIMEOUT, 8L);
+        curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
+        curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, +[](char* p, size_t, size_t n, void* to) -> size_t {
+            auto& s = *static_cast<std::string*>(to);
+            return s.size() + n > 65536 ? 0 : (s.append(p, n), n);
+        });
+        curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(c, CURLOPT_XFERINFODATA, &stop);
+        curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, +[](void* stop, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int { return *static_cast<const std::atomic<bool>*>(stop); });
+        const bool ok = curl_easy_perform(c) == CURLE_OK;
+        curl_easy_cleanup(c);
+        return ok ? std::optional(out) : std::nullopt;
     }
 
     // Menus
