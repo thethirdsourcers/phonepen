@@ -148,16 +148,16 @@ struct WindowsDesktop final : Desktop {
     static std::string png(HICON icon, UINT size) {
         ComPtr<IWICImagingFactory> wic;
         ComPtr<IWICBitmap> bitmap;
-        ComPtr<IWICBitmapScaler> small;
+        ComPtr<IWICBitmapScaler> scaled;
         ComPtr<IWICBitmapEncoder> encoder;
         ComPtr<IWICBitmapFrameEncode> frame;
         ComPtr<IStream> stream;
         HGLOBAL memory = nullptr;
         if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) || FAILED(wic->CreateBitmapFromHICON(icon, &bitmap)) ||
-            FAILED(wic->CreateBitmapScaler(&small)) || FAILED(small->Initialize(bitmap.Get(), size, size, WICBitmapInterpolationModeFant)) ||
+            FAILED(wic->CreateBitmapScaler(&scaled)) || FAILED(scaled->Initialize(bitmap.Get(), size, size, WICBitmapInterpolationModeFant)) ||
             FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
             FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) || FAILED(encoder->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr)) ||
-            FAILED(frame->WriteSource(small.Get(), nullptr)) || FAILED(frame->Commit()) || FAILED(encoder->Commit()) || FAILED(GetHGlobalFromStream(stream.Get(), &memory))) return "";
+            FAILED(frame->WriteSource(scaled.Get(), nullptr)) || FAILED(frame->Commit()) || FAILED(encoder->Commit()) || FAILED(GetHGlobalFromStream(stream.Get(), &memory))) return "";
         STATSTG info{};
         stream->Stat(&info, STATFLAG_NONAME);
         std::string out(static_cast<const char*>(GlobalLock(memory)), size_t(info.cbSize.QuadPart));
