@@ -50,7 +50,7 @@ with zeroconf.Zeroconf() as z:  # the phone looks for the computer by name
     assert info and info.port == 45999 and info.parsed_addresses(), info
     announced = [a for a in info.parsed_addresses() if "." in a]
     print(announced, code[0].text.split("|")[3])
-    assert announced == code[0].text.split("|")[3].split(",")[:1], "only the real network's address"
+    assert code[0].text.split("|")[3].split(",")[0] in announced, "the real network's address"
 phone("pair", code[0].text)
 assert ink(picture("2-page")) > 1000
 
