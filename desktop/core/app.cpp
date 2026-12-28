@@ -319,8 +319,8 @@ void App::guidePanel(Painter& g, Size window) {
     struct Row { const char *name, *does; };
     static const Row rows[] = {
         {"On the phone screen", nullptr},
-        {"Write", "Only the pen draws. Fingers and palm are ignored."},
-        {"Hover", "Hold the pen just above the phone to see where it is."},
+        {"Write", "Only the pen draws, not your fingers or palm."},
+        {"Hover", "Just above the phone: shows where the pen is."},
         {"Hold the pen button", "Erases. In Mouse mode it right-clicks."},
         {"In the air", nullptr},
         {"Press the button", "Pen or eraser. Press twice to undo."},
@@ -333,7 +333,7 @@ void App::guidePanel(Painter& g, Size window) {
         {"Ctrl+C, Ctrl+E", "Copy page as image, export PDF"},
         {"Ctrl+N, Ctrl+[, Ctrl+]", "New, previous, next page"},
     };
-    const Rect p{(window.w - 560) / 2, std::max((window.h - 500) / 2, 4.0), 560, 500};
+    const Rect p{(window.w - 620) / 2, std::max((window.h - 500) / 2, 4.0), 620, 500};
     buttons.push_back({{0, 0, window.w, window.h}, "app guide", "", true}); // a click beside the panel closes it
     buttons.push_back({p, "", "", false});
     slider = {};

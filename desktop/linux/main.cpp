@@ -422,20 +422,10 @@ struct LinuxDesktop final : Desktop {
         g_object_unref(b);
         return true;
     }
-    bool darkTheme() override {
-        static GSettings* settings = [] {
-            GSettingsSchema* s = g_settings_schema_source_lookup(g_settings_schema_source_get_default(), "org.gnome.desktop.interface", TRUE);
-            const bool has = s && g_settings_schema_has_key(s, "color-scheme");
-            if (s) g_settings_schema_unref(s);
-            return has ? g_settings_new("org.gnome.desktop.interface") : nullptr;
-        }();
-        gchar* name = nullptr;
-        gboolean dark = FALSE;
-        g_object_get(gtk_settings_get_default(), "gtk-theme-name", &name, "gtk-application-prefer-dark-theme", &dark, nullptr);
-        if (name) { gchar* lower = g_ascii_strdown(name, -1); dark = dark || std::strstr(lower, "dark"); g_free(lower); }
-        g_free(name);
-        if (settings) { gchar* s = g_settings_get_string(settings, "color-scheme"); dark = dark || g_strcmp0(s, "prefer-dark") == 0; g_free(s); }
-        return dark;
+    bool darkTheme() override { // light letters mean a dark theme, whichever way it was chosen
+        GdkRGBA text;
+        gtk_style_context_get_color(gtk_widget_get_style_context(window), GTK_STATE_FLAG_NORMAL, &text);
+        return text.red + text.green + text.blue > 1.5;
     }
     void post(std::function<void()> f) override {
         g_idle_add_full(G_PRIORITY_DEFAULT, +[](gpointer p) -> gboolean { (*static_cast<std::function<void()>*>(p))(); return G_SOURCE_REMOVE; },

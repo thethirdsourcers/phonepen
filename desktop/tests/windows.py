@@ -1,10 +1,10 @@
 """Runs the Windows app and plays the phone. Usage: windows.py PhonePen.exe folder-for-pictures
-Needs: pip install cryptography pillow zxing-cpp"""
+Needs: pip install cryptography pillow zxing-cpp zeroconf"""
 import ctypes, json, os, subprocess, sys, time
 from ctypes import wintypes
 from pathlib import Path
 from PIL import ImageGrab
-import zxingcpp
+import zeroconf, zxingcpp
 
 app, out = str(Path(sys.argv[1]).resolve()), Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
@@ -41,6 +41,14 @@ me = subprocess.Popen([app])
 time.sleep(4)
 code = zxingcpp.read_barcodes(picture("1-pairing"))
 assert code, "the code on screen can't be read"
+with zeroconf.Zeroconf() as z:  # the phone looks for the computer by name
+    found = []
+    zeroconf.ServiceBrowser(z, "_phonepen._tcp.local.", handlers=[lambda zeroconf, service_type, name, state_change: found.append(name)])
+    time.sleep(3)
+    assert found, "not announced on the network"
+    info = z.get_service_info("_phonepen._tcp.local.", found[0])
+    assert info and info.port == 45999 and info.parsed_addresses(), info
+    print(found, info.parsed_addresses())
 phone("pair", code[0].text)
 assert ink(picture("2-page")) > 1000
 

@@ -92,6 +92,7 @@ Mac to phone: the button state as JSON (`PadState` in `mac/Model.swift`), whenev
 ## Build
 
 - `mac/build.sh` builds `mac/build/PhonePen.app` and runs its self-check (needs Xcode or its command line tools).
+- Windows and Linux (in testing, not released yet): see [desktop/README.md](desktop/README.md).
 - `cd android && ./gradlew :app:assembleDebug` builds `android/app/build/outputs/apk/debug/app-debug.apk` (needs JDK 21 and the Android SDK).
 
 macOS ties the Accessibility permission to the app's signature. `mac/build.sh` signs with the certificate whose hash is in

@@ -36,7 +36,7 @@ jobs:
           exit $p.ExitCode
       - name: Try it with a pretend phone
         run: |
-          pip install --quiet cryptography pillow zxing-cpp
+          pip install --quiet cryptography pillow zxing-cpp zeroconf
           python desktop/tests/windows.py build/Release/PhonePen.exe pictures
       - if: always()
         uses: actions/upload-artifact@v7
