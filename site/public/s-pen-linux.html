@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Use a Galaxy phone and S Pen as a pen tablet on Linux | PhonePen</title>
+<meta name="description" content="A free, open source app that turns a Samsung Galaxy phone with an S Pen into a wireless pen tablet for Ubuntu, Debian and other Linux systems.">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://phonepen.thethirdsourcers.com/s-pen-linux">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="PhonePen">
+<meta property="og:url" content="https://phonepen.thethirdsourcers.com/s-pen-linux">
+<meta property="og:title" content="Use a Galaxy phone and S Pen as a pen tablet on Linux">
+<meta property="og:description" content="A free, open source app that turns a Samsung Galaxy phone with an S Pen into a wireless pen tablet for Ubuntu, Debian and other Linux systems.">
+<meta property="og:image" content="https://phonepen.thethirdsourcers.com/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="wrap"><a class="brand" href="/"><img src="/icon.svg" alt="">PhonePen</a><a href="/#uses">Uses</a><a href="/#features">Features</a><a href="/#download">Download</a><a href="https://github.com/thethirdsourcers/phonepen">GitHub</a></nav>
+<main class="wrap guide">
+<h1>Use your S Pen phone on Linux</h1>
+<p class="lead">Write on the phone, get ink on your Linux desktop. Native, open source and without an account.</p>
+<div class="row"><a class="btn" href="/#download">Download free</a></div>
+<h2>Install it</h2>
+<ol>
+<li><a href="https://github.com/thethirdsourcers/phonepen/releases/latest/download/PhonePen-linux-amd64.deb">Download the .deb</a> for Ubuntu 22.04, Debian 12 or later (64-bit Intel and AMD) and install it:<br><code>sudo apt install ./PhonePen-linux-amd64.deb</code></li>
+<li>If you use the <code>ufw</code> firewall, let your own network in:<br><code>sudo ufw allow from 192.168.0.0/16 to any port 45454 proto tcp</code></li>
+<li>Open PhonePen. It shows a QR code.</li>
+<li>Install PhonePen on your phone: <a href="https://github.com/thethirdsourcers/phonepen/releases/latest/download/PhonePen-android.apk">download the APK</a>. Android asks you to allow installs from your browser the first time.</li>
+<li>With both on the same Wi-Fi, tap <b>Scan QR Code</b> on the phone and point it at the code on the computer. From then on they connect by themselves.</li>
+</ol>
+<p>On another distribution? <a href="https://github.com/thethirdsourcers/phonepen/blob/main/desktop/README.md">Build it from source</a>. It's C++ with GTK 3 and CMake.</p>
+<p class="muted">This app is brand new. It passes our automatic tests with a simulated phone but hasn't been tried with a real pen yet. <a href="https://github.com/thethirdsourcers/phonepen/issues">Tell us</a> if something doesn't work.</p>
+<h2>What you can do with it</h2>
+<ul>
+<li><b>Notes:</b> pen, highlighter and eraser on plain, lined, grid or dark pages. Press harder for a thicker line. Copy a page as an image or export everything as PDF.</li>
+<li><b>Draw on Screen:</b> ink on top of a whole display or one app's window. Clicks still reach the app below.</li>
+<li><b>Mouse:</b> point, click and drag with the pen in any app. Hold the pen button to right-click.</li>
+</ul>
+<h2>X11 and Wayland</h2>
+<ul>
+<li><b>X11:</b> all modes are supported, including drawing over one app's window.</li>
+<li><b>Wayland</b> (the default on Ubuntu and Fedora): PhonePen runs through XWayland. Wayland hides other apps' windows, so only apps that use X11 can be picked one by one.</li>
+<li><b>Mouse mode on Wayland</b> uses the kernel's virtual mouse. The package sets up the permission; log out and in once after installing.</li>
+<li>Mouse mode doesn't pass on pen pressure. Pressure works in PhonePen's own notes and when drawing on the screen.</li>
+</ul>
+<h2>More</h2>
+<div class="uses">
+  <a class="box" href="/draw-on-screen"><h3>Draw on your screen</h3><p>Circle and underline on top of any app.</p></a>
+  <a class="box" href="/online-teaching"><h3>Teach online by hand</h3><p>Equations and diagrams, live in your lesson.</p></a>
+  <a class="box" href="/s-pen-windows"><h3>S Pen on Windows</h3><p>One file, nothing to install.</p></a>
+</div>
+</main>
+<footer class="wrap">Made by <a href="https://thethirdsourcers.com">Third Sourcers</a> · <a href="https://github.com/thethirdsourcers/phonepen">Source code</a> (MIT) · <a href="/privacy">Privacy</a> · <a href="mailto:hello@thethirdsourcers.com">hello@thethirdsourcers.com</a><br>S Pen and Galaxy are trademarks of Samsung, Mac of Apple, Windows of Microsoft. PhonePen is not affiliated with any of them.</footer>
+</body>
+</html>

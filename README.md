@@ -1,6 +1,6 @@
 # PhonePen
 
-Use a Galaxy phone with an S Pen as a pen tablet for the Mac, Windows or Linux. The phone stays black, the ink is on the computer.
+Stop writing with a mouse. Use a Galaxy phone with an S Pen as a pen tablet for Mac, Windows or Linux. The phone stays black, the ink is on the computer.
 
 **[phonepen.thethirdsourcers.com](https://phonepen.thethirdsourcers.com)** · [Download](https://github.com/thethirdsourcers/phonepen/releases/latest) · [Privacy](https://phonepen.thethirdsourcers.com/privacy)
 

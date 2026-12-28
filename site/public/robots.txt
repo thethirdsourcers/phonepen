@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://phonepen.thethirdsourcers.com/sitemap.xml
