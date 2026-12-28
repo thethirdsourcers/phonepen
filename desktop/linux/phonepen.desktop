@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PhonePen
+Comment=Use your S Pen phone as a pen tablet
+Exec=phonepen
+Icon=phonepen
+Categories=Graphics;Utility;
+StartupWMClass=phonepen

@@ -1,0 +1,2 @@
+# Mouse mode on Wayland: lets the person logged in at this computer create PhonePen's virtual mouse
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"

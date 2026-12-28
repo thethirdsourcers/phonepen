@@ -22,3 +22,38 @@ jobs:
         with: { distribution: temurin, java-version: 21, cache: gradle }
       - run: ./gradlew :app:assembleDebug :app:lintDebug
         working-directory: android
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cmake -S desktop -B build -A x64
+      - run: cmake --build build --config Release --parallel
+      - name: Self-check
+        shell: pwsh
+        run: |
+          $p = Start-Process build/Release/PhonePen.exe --selfcheck -Wait -PassThru -RedirectStandardError errors.txt
+          Get-Content errors.txt
+          exit $p.ExitCode
+      - name: Try it with a pretend phone
+        run: |
+          pip install --quiet cryptography pillow zxing-cpp zeroconf
+          python desktop/tests/windows.py build/Release/PhonePen.exe pictures
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: windows-pictures, path: pictures }
+      - uses: actions/upload-artifact@v7
+        with: { name: windows, path: build/Release/PhonePen.exe }
+  linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04 # the oldest system the package has to work on
+    steps:
+      - uses: actions/checkout@v7
+      - run: desktop/linux/dependencies.sh test
+      - run: desktop/linux/package.sh
+      - name: Try it with a pretend phone
+        run: dbus-run-session desktop/tests/linux.sh build/phonepen pictures
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: linux-pictures, path: pictures }
+      - uses: actions/upload-artifact@v7
+        with: { name: linux, path: build/*.deb }
