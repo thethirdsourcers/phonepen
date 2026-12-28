@@ -448,7 +448,8 @@ struct WindowsDesktop final : Desktop {
 };
 
 /// Lets the phone find this computer by name. If that fails, the addresses in the QR code still work.
-/// Windows by itself also announces the networks of WSL and virtual machines, and the phone would try those first.
+/// Under the computer's own name Windows also gives the addresses of WSL and virtual machines, and the phone would try
+/// those first. So this uses a name of its own, with only the real address.
 class Advert {
 public:
     explicit Advert(uint16_t p) : port(p) {}
@@ -468,7 +469,7 @@ public:
         DWORD n = 256;
         IN_ADDR ip{};
         if (!GetComputerNameExW(ComputerNameDnsHostname, host, &n) || InetPtonW(AF_INET, wide(now).c_str(), &ip) != 1) return;
-        const std::wstring name = std::wstring(host).substr(0, 60) + L"._phonepen._tcp.local", local = std::wstring(host) + L".local";
+        const std::wstring name = std::wstring(host).substr(0, 60) + L"._phonepen._tcp.local", local = L"phonepen-" + std::wstring(host) + L".local";
         IP4_ADDRESS ip4 = ntohl(ip.s_addr);
         request.Version = DNS_QUERY_REQUEST_VERSION1;
         request.pQueryContext = this;
