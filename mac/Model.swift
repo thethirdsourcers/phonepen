@@ -3,6 +3,8 @@ import Observation
 
 enum Tool: String, CaseIterable { case pen, highlighter, eraser }
 enum Mode: String, CaseIterable { case page, screen, mouse }
+/// Whether the phone shows the screen it draws on. `ask`: macOS has to allow it first.
+enum Showing: String { case off, on, ask }
 enum Paper: String, Codable, CaseIterable { case plain, lined, grid, dark }
 
 struct Stroke: Codable, Equatable {
@@ -52,6 +54,7 @@ struct PadState: Codable, Equatable {
     var aspect: Double
     var targets: [Target]
     var target: String
+    var show: String
 }
 
 /// The notebook and the current tool. The phone only sends pen movement and button presses; everything is decided here.
@@ -75,6 +78,7 @@ struct PadState: Codable, Equatable {
     var pairingCode: String? // text of the QR code while it is on screen
     private(set) var targets: [Target] = []
     private(set) var targetID = "" // what the pen covers outside Notes
+    private(set) var showing = Showing.off // not saved: every start begins with off
 
     private var overlayStrokes: [Stroke] = []
     private var undoStack: [UUID: [[Stroke]]] = [:]
@@ -155,6 +159,10 @@ struct PadState: Codable, Equatable {
         case ("size", let s): sizes[tool] = Int(s).map { min(max($0, 0), 10) } ?? size
         case ("mode", let m): setMode(Mode(rawValue: m) ?? mode, on: a.count > 2 ? a[2] : nil)
         case ("targets", _): targets = Targets.all()
+        case ("show", "off"): showing = .off
+        case ("show", "on"):
+            showing = CGPreflightScreenCaptureAccess() ? .on : .ask
+            if showing == .ask { CGRequestScreenCaptureAccess() }
         case ("undo", _): swapHistory(from: \.undoStack, to: \.redoStack)
         case ("redo", _): swapHistory(from: \.redoStack, to: \.undoStack)
         case ("clear", _): if mode != .mouse, !strokes.isEmpty { remember(strokes); strokes = [] }
@@ -270,6 +278,15 @@ struct PadState: Codable, Equatable {
     var page: Page { pages[current] }
     /// What the phone shows under its pen.
     var phoneInk: (strokes: [Stroke], width: CGFloat) { (mode == .mouse ? [] : strokes, surface.width) }
+    /// What the phone shows under that ink, in its own pixels.
+    var screenSource: ScreenSource? {
+        guard mode == .screen, showing == .on else { return nil }
+        let k = min(1, pad.width / overlaySize.width, pad.height / overlaySize.height)
+        let even = { (v: CGFloat) in max(Int(v * k / 2) * 2, 16) } // H.264 can't do odd sizes
+        let width = even(overlaySize.width), height = even(overlaySize.height)
+        if targetID.hasPrefix("d") { return CGDirectDisplayID(targetID.dropFirst()).map { ScreenSource(what: .display($0), width: width, height: height) } }
+        return window.map { ScreenSource(what: .window($0), width: width, height: height) }
+    }
     var palette: [Int] { tool == .highlighter ? highlighterColors : penColors }
     var colorIndex: Int { tool == .highlighter ? highlighterColor : penColor }
     var canUndo: Bool { mode != .mouse && undoStack[surfaceID]?.isEmpty == false }
@@ -307,6 +324,8 @@ struct PadState: Codable, Equatable {
 
     /// Keeps the ink on its window as it moves, and out of sight while another app is in front.
     private func track() {
+        let before = window
+        defer { if window != before { send(state) } } // the phone may be showing the old one
         switch Targets.place(targetID, window: &window) {
         case .gone: command(["mode", mode.rawValue]) // app quit or display unplugged: fall back to a display
         case .hidden: overlay?.visible = false
@@ -352,7 +371,7 @@ struct PadState: Codable, Equatable {
     var state: PadState {
         PadState(tool: tool.rawValue, mode: mode.rawValue, colors: palette.map { String(format: "%06X", $0) },
                  color: colorIndex, size: size, width: toolWidth, undo: canUndo, redo: canRedo, prev: canPrev, next: canNext,
-                 aspect: surface.width / surface.height, targets: targets, target: targetID)
+                 aspect: surface.width / surface.height, targets: targets, target: targetID, show: showing.rawValue)
     }
 
     private func changed() {

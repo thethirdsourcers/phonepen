@@ -56,14 +56,15 @@ class InkReader {
     }
 }
 
-/** Draws strokes on black: black ink, and any other too dark to see, is white here. */
+/** Draws strokes. On black, black ink and any other too dark to see becomes white. */
 class InkPainter {
+    @Volatile var onBlack = true
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val path = Path()
 
     fun draw(c: Canvas, rgb: Int, highlighter: Boolean, pts: FloatArray, size: Int = pts.size) {
         if (size < 3) return
-        val dark = maxOf(Color.red(rgb), Color.green(rgb), Color.blue(rgb)) < 0x50
+        val dark = onBlack && maxOf(Color.red(rgb), Color.green(rgb), Color.blue(rgb)) < 0x50
         paint.color = (if (dark) 0xFFFFFF else rgb) or if (highlighter) 0x66000000 else Color.BLACK
         if (highlighter) { // one path, so overlaps don't darken
             paint.strokeWidth = pts[2]

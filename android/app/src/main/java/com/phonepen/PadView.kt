@@ -6,9 +6,11 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /**
  * Reports the pen to the computer (protocol: README.md), which owns the ink and the tools, and shows the ink it sends back.
@@ -19,13 +21,20 @@ class PadView(context: Context) : View(context) {
     var onSize: (String) -> Unit = {}
     var onPen: (down: Boolean) -> Unit = {}
 
+    /** Where the page is, for what goes under it. */
+    var onPage: (Rect) -> Unit = {}
+
+    /** The computer's screen is underneath instead of black. */
+    var overScreen = false
+        set(v) { if (field == v) return; field = v; painter.onBlack = !v; workerPainter.onBlack = !v; redraw(); invalidate() }
+
     /** When the pen last touched or hovered, in uptime milliseconds. */
     var lastPen = 0L
         private set
 
     /** Shape of the page or screen the pen maps to; outlined so you know where its edges are. */
     var aspect = 0f
-        set(v) { if (field == v) return; field = v; redraw(); invalidate() }
+        set(v) { if (field == v) return; field = v; tellPage(); redraw(); invalidate() }
 
     /** What the pen leaves behind, null if nothing: with the eraser or as a mouse. */
     class Nib(val rgb: Int, val highlighter: Boolean, val width: Float)
@@ -51,7 +60,12 @@ class PadView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         if (w <= h) return // upright only while scanning a code
         onSize("s $w $h")
+        post(::tellPage) // changing the layout isn't possible from here
         redraw()
+    }
+
+    private fun tellPage() {
+        if (aspect > 0f && width > height) onPage(Rect(left.roundToInt(), top.roundToInt(), (left + pageW).roundToInt(), (top + pageW / aspect).roundToInt()))
     }
 
     private fun redraw() { page?.let { show(InkPage(it.strokes, -1, it.width)) } }
@@ -80,7 +94,7 @@ class PadView(context: Context) : View(context) {
         if (aspect <= 0f) return
         val h = pageW / aspect
         picture?.let { canvas.drawBitmap(it, left, top, null) }
-        canvas.drawRoundRect(left + 2, top + 2, left + pageW - 2, top + h - 2, 28f, 28f, outline)
+        if (!overScreen) canvas.drawRoundRect(left + 2, top + 2, left + pageW - 2, top + h - 2, 28f, 28f, outline)
         if (live == null && waiting.isEmpty()) return
         canvas.save()
         canvas.translate(left, top)

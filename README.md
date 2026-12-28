@@ -74,6 +74,9 @@ On Windows `%LOCALAPPDATA%\PhonePen`, on Linux `~/.local/share/phonepen`; the ke
 - The Mac accepts connections from the local network only (`acceptLocalOnly`). USB counts as local.
 - The QR code is read on the phone with ZXing, without Google Play services or internet.
 - Pair a Phone > Forget Paired Phones removes all phones, at once.
+- The Mac sends its screen to the phone only after you turn that on (the eye button, while drawing on a screen), encrypted like
+  everything else. It's off at every start, macOS asks for its Screen Recording permission first, and nothing is recorded or stored.
+  Once macOS allows it, any paired phone can turn it on, also with nobody at the Mac, and it stays on until it's turned off or PhonePen quits.
 - Checking for a new version only reads a number from the website over HTTPS. The apps never download or install anything themselves.
 - What this doesn't protect against: programs already running as you on the same computer (they can read the key file), and someone who
   steals a device's key can decrypt connections they recorded earlier. The names of the phone and the computer are visible on the network.
@@ -102,6 +105,7 @@ Phone to Mac, one per line, in phone pixels:
 | `h X Y` / `h` | hovering / stopped hovering |
 | `c NAME [VALUE]` | button press, see `Model.command` |
 | `i` | send me the ink from now on (1.2.0 and later) |
+| `v 0` / `v N` | ready to show the screen, from the start / has N pictures of it on this connection (1.3.0 and later) |
 | `p ID MS` | ping, once a second, with the time there and back measured last (-1: none yet) |
 
 Mac to phone: the button state as JSON (`PadState` in `mac/Model.swift`), whenever it changes, and once per app
@@ -113,6 +117,12 @@ Phones before 1.2.0 take any other message for the button state and stumble over
 - After the first `i` on a connection, every change of the ink: `{"ink":"cut","at":N,"drop":N}` removes strokes, `{"ink":"add","at":N,"rgb":N,"highlighter":B,"pts":"<base64>","more":B}`
   inserts one (`pts`: x, y, width as little-endian 32-bit floats; `more`: the same stroke continues in the next message, as one message holds
   64 KB), and `{"ink":"show","width":N}` ends the change (`width`: of the page, in the units of `pts`).
+
+- After `v 0`, while `show` in the state is `on` and the pen draws on a screen: the screen as H.264 video, at most 60 pictures a second and
+  2 not yet confirmed with `v N`. A picture is cut into messages of byte 1, byte 1 if it's the last piece (else 0), data. Put together:
+  byte 0 and the picture, or for one that needs no earlier one (the first, and after every change of size) byte 1, then width, height
+  and length of the decoder's settings (2 bytes each, big-endian), the settings (SPS and PPS), the picture. All in Annex B format.
+  PhonePen's own ink isn't in it. `show` is `ask` while macOS hasn't allowed it. Windows and Linux don't have it yet.
 
 New kinds of messages need the same care: only after the phone asked.
 

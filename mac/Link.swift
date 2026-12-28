@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Network
+import ScreenCaptureKit
 
 /// The change from one version of the ink to the next, in frames the phone can take: cut some strokes out, add others, show the result.
 enum InkFrames {
@@ -64,6 +65,8 @@ struct SecureChannel {
     var phoneKey = Data(), name = ""
     /// The ink the phone has, once it asked for it. Phones before 1.2.0 don't, and couldn't read it.
     var ink: (strokes: [Stroke], width: CGFloat)?
+    /// Pictures of the screen sent so far. Nil until the phone asks for them; phones before 1.3.0 don't, and couldn't read them.
+    var pictures: Int?
     private var refused = false
     private var unsent = 0 // bytes
     var lastSeen = Date()
@@ -151,6 +154,11 @@ struct SecureChannel {
     private var iconsSent: Set<String> = [] // on this connection
     private var timer: Timer?
     private var awake: NSObjectProtocol?
+    private var video: ScreenVideo?
+    private var filmed: ScreenSource? // by `video`, or about to be
+    private var videoStart: DispatchWorkItem?
+    private var before = 0 // pictures on this connection that came before `video`
+    private var failures = 0
 
     init(model: Model, folder: URL) throws {
         self.model = model
@@ -238,7 +246,7 @@ struct SecureChannel {
             activate(s)
         }
         for line in lines {
-            if line == "i" { if s.ink == nil { s.ink = ([], 0); syncInk() } } else if line.hasPrefix("p ") { answer(line, to: s) } else { model.apply(line) }
+            if line.hasPrefix("v ") { video(line, to: s) } else if line == "i" { if s.ink == nil { s.ink = ([], 0); syncInk() } } else if line.hasPrefix("p ") { answer(line, to: s) } else { model.apply(line) }
         }
     }
 
@@ -256,6 +264,50 @@ struct SecureChannel {
         guard now.strokes != had.strokes || now.width != had.width else { return }
         s.ink = now
         InkFrames.make(from: had.strokes, to: now.strokes, width: now.width).forEach { s.send($0) }
+    }
+
+    /// "v 0": the phone is ready to show the screen, from the start. "v N": it has N pictures on this connection.
+    private func video(_ line: Substring, to s: Session) {
+        guard let n = Int(line.dropFirst(2)), 0...(s.pictures ?? 0) ~= n else { return }
+        if n > 0 { video?.arrived(max(n - before, 0)); return }
+        s.pictures = s.pictures ?? 0
+        film(nil)
+        syncScreen()
+    }
+
+    private func syncScreen() { film(active?.pictures == nil ? nil : model.screenSource) }
+
+    private func film(_ new: ScreenSource?) {
+        guard new != filmed else { return }
+        filmed = new
+        video?.stop()
+        video = nil
+        videoStart?.cancel()
+        guard let new else { return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.startVideo(new) } }
+        videoStart = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work) // a window being resized changes many times a second
+    }
+
+    private func startVideo(_ source: ScreenSource) {
+        guard let s = active, let sent = s.pictures else { return }
+        before = sent
+        video = ScreenVideo(source) { [weak self, weak s] v, picture in
+            guard let self, let s, self.video === v else { return }
+            self.failures = 0
+            s.pictures! += 1
+            ScreenVideo.pieces(picture).forEach { s.send($0) }
+        } ended: { [weak self] v, error in
+            guard let self, self.video === v else { return }
+            self.film(nil)
+            self.failures += 1
+            if (error as? SCStreamError)?.code == .userStopped || self.failures > 3 {
+                self.model.command(["show", "off"])
+                if self.failures > 3 { self.model.report("The phone can't show the screen: \(error.localizedDescription)") }
+                self.failures = 0
+            } else { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in MainActor.assumeIsolated { self?.syncScreen() } } }
+        }
+        video?.start()
     }
 
     /// One phone at a time. A reconnecting phone replaces its own dead connection.
@@ -282,10 +334,11 @@ struct SecureChannel {
         model.penUp()
         model.hover(nil)
         model.phoneName = nil
+        syncScreen()
     }
 
     private func push(_ state: PadState) {
-        defer { syncInk() }
+        defer { syncInk(); syncScreen() }
         if wasNotes, state.mode != Mode.page.rawValue { stopPairing() } // the window with the code goes away
         wasNotes = state.mode == Mode.page.rawValue
         guard let active, state != lastState, let json = try? JSONEncoder().encode(state) else { return }
