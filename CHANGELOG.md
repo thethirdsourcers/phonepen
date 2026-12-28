@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- **See the computer's screen on the phone while you draw on it.** In Draw on Screen, tap the eye button on the phone, or use the
+  menu bar icon on the Mac. Your ink still shows at once, on top. It's off at every start, and needs PhonePen 1.3.0 on both.
+  macOS asks once to allow Screen Recording, and wants PhonePen reopened after that. Mac only for now, and it uses more battery.
+
 ## 1.2.0
 
 - **Your ink shows on the phone too**, under the pen.

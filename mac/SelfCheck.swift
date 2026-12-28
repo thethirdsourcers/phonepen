@@ -39,6 +39,7 @@ import CryptoKit
     let before = m.page.strokes.count
     run(m, "c mode screen", "d 500 500 1 0", "u", "c clear", "c mode page") // screen drawings never touch the page
     precondition(m.page.strokes.count == before)
+    precondition(m.state.show == "off" && m.screenSource == nil) // the phone never gets the screen without asking
 
     run(m, "c tool pen", "c size 0")
     let thin = m.state.width
@@ -78,6 +79,13 @@ import CryptoKit
     for (old, new) in [([], ink), (ink, []), (ink, ink), (ink, [ink[0], ink[4]]), ([ink[1], ink[5]], ink), (Array(ink[0..<3]), Array(ink[2..<6]))] {
         precondition(replay(old, InkFrames.make(from: old, to: new, width: 900)) == new)
     }
+    for n in [1, 65517, 65518, 200_000] {
+        let picture = Data((0..<n).map { UInt8(truncatingIfNeeded: $0) }), pieces = ScreenVideo.pieces(picture)
+        precondition(pieces.allSatisfy { $0.count <= 65535 - 16 && $0[0] == 1 } && pieces.map { $0[1] } == Array(repeating: 0, count: pieces.count - 1) + [1])
+        precondition(pieces.reduce(Data()) { $0 + $1.dropFirst(2) } == picture)
+    }
+    var parts = Data([0, 0, 0, 2, 7, 8, 0, 0, 0, 1, 9]), cut = Data([0, 0, 0, 9, 1])
+    precondition(ScreenVideo.startCodes(&parts) && parts == Data([0, 0, 0, 1, 7, 8, 0, 0, 0, 1, 9]) && !ScreenVideo.startCodes(&cut))
     precondition(Updates.newer("1.10.0", than: "1.9.2") && Updates.newer("2.0", than: "1.9.9") && !Updates.newer("1.2.0", than: "1.2.0"))
     precondition(!Updates.newer("1.1.9", than: "1.2.0") && !Updates.newer("new", than: "1.0.0") && !Updates.newer("", than: "1.0.0"))
 

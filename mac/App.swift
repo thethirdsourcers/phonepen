@@ -176,6 +176,7 @@ private struct MenuContent: View {
             Divider()
             Button("Undo") { model.command(["undo"]) }.disabled(!model.canUndo)
             Button("Clear Drawing") { model.command(["clear"]) }
+            Toggle("Show the Screen on the Phone", isOn: Binding(get: { model.showing == .on }, set: { model.command(["show", $0 ? "on" : "off"]) }))
             Button("Stop Drawing on Screen") { model.command(["mode", "page"]) }
         }
         Divider()

@@ -29,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONObject
 
 private const val FILL = LinearLayout.LayoutParams.MATCH_PARENT
@@ -38,6 +39,8 @@ private const val ACCENT = 0xFF5A9EFF.toInt()
 class MainActivity : Activity() {
     private lateinit var link: MacLink
     private lateinit var pad: PadView
+    private lateinit var screen: ScreenView
+    private lateinit var eye: ImageButton // shows the computer's screen under the ink
     private lateinit var rails: List<LinearLayout>
     private lateinit var message: LinearLayout
     private lateinit var title: TextView
@@ -70,7 +73,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        link = MacLink(this, ::show, ::showIcon, onInk = { pad.show(it) }, onDelay = ::showDelay)
+        link = MacLink(this, ::show, ::showIcon, onInk = { pad.show(it); if (it == null) screen.restart() }, onDelay = ::showDelay, onPicture = { screen.show(it) })
+        screen = ScreenView(this, onReady = { link.send("v 0") }, onFail = { toast("This phone can't show the computer's screen.") })
+        screen.visibility = View.GONE
         updates = Updates(this)
 
         tools = mapOf(
@@ -103,10 +108,16 @@ class MainActivity : Activity() {
             "prev" to icon(R.drawable.ic_prev, "Previous page", "prev"),
             "next" to icon(R.drawable.ic_next, "Next or new page", "next"),
         )
+        eye = icon(R.drawable.ic_show, "Show the computer's screen here", null) {
+            link.send("c show ${if (state?.optString("show") == "on") "off" else "on"}")
+            if (state?.optString("show") == "ask") sayAllow()
+        }
         val info = icon(R.drawable.ic_info, "How to use the pen", null) { val open = guide.visibility == View.VISIBLE; closePanels(); if (!open) guide.visibility = View.VISIBLE }
-        rails = listOf(rail(tools.values + size + colors), rail(modes.values + actions.values + info))
+        rails = listOf(rail(tools.values + size + colors), rail(modes.values + actions.values + eye + info))
+        (eye.layoutParams as LinearLayout.LayoutParams).weight = 2f // stands in for the two page buttons
 
         pad = PadView(this).apply {
+            onPage = { r -> screen.layoutParams = FrameLayout.LayoutParams(r.width(), r.height()).apply { leftMargin = r.left; topMargin = r.top } }
             send = link::send
             onSize = link::setPadSize
             onPen = { down ->
@@ -145,6 +156,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.BLACK)
             addView(rails[0], LinearLayout.LayoutParams(dp(56), FILL))
             addView(FrameLayout(context).apply {
+                addView(screen, FrameLayout.LayoutParams(0, 0))
                 addView(pad)
                 addView(signal, FrameLayout.LayoutParams(dp(110), dp(24)).apply { setMargins(dp(16), dp(12), 0, 0) })
                 addView(sizePanel, FrameLayout.LayoutParams(dp(300), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(12) })
@@ -169,6 +181,7 @@ class MainActivity : Activity() {
 
     override fun onStart() { super.onStart(); link.start(); showUpdate(); updates.checkDaily(::showUpdate) }
     override fun onStop() { link.stop(); super.onStop() }
+    override fun onDestroy() { screen.close(); super.onDestroy() }
 
     /** S Pen button and flicks in the air, see res/xml/air_actions.xml. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -195,7 +208,7 @@ class MainActivity : Activity() {
         for (r in rails) r.visibility = if (on) View.VISIBLE else View.INVISIBLE
         if (s is LinkStatus.Connected) { stopScan(); render(s.state); showGuideOnce() } else closePanels()
         message.visibility = if (on) View.GONE else View.VISIBLE
-        if (on) used = SystemClock.uptimeMillis() else { signal.ms = 0; pad.keepScreenOn = false }
+        if (on) used = SystemClock.uptimeMillis() else { signal.ms = 0; pad.keepScreenOn = false; screen.visibility = View.GONE }
         message.removeCallbacks(turnUpright)
         if (on) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         else message.postDelayed(turnUpright, if (s is LinkStatus.Unpaired) 0 else 2000) // finding the computer again is quick: don't turn back and forth
@@ -218,6 +231,9 @@ class MainActivity : Activity() {
 
     /** Sideways only to write: the page has the computer's shape. */
     private val turnUpright = Runnable { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+
+    private fun toast(t: String) { Toast.makeText(this, t, Toast.LENGTH_LONG).show() }
+    private fun sayAllow() = toast("On your computer, allow PhonePen to record the screen. Then tap the eye again.")
 
     private fun say(t: String, b: String) { title.text = t; body.text = b }
 
@@ -403,6 +419,7 @@ class MainActivity : Activity() {
                 Triple(R.drawable.ic_pen, "Pen, highlighter, eraser", "The white dot sets the thickness, the rainbow one picks any colour."),
                 Triple(R.drawable.ic_page, "Notes", "Write on pages. Saved on the computer."),
                 Triple(R.drawable.ic_screen, "Draw on screen", "Choose a screen or an open app."),
+                Triple(R.drawable.ic_show, "See the screen", "While drawing on a screen: shows it here, under your ink. Mac only, and uses more battery."),
                 Triple(R.drawable.ic_mouse, "Mouse", "The pen moves the computer's mouse."),
                 Triple(R.drawable.ic_undo, "Undo and redo", "Clear can be undone too."),
                 Triple(R.drawable.ic_next, "Pages", "Next on the last page adds a new one.")),
@@ -483,6 +500,7 @@ class MainActivity : Activity() {
     // Buttons
 
     private fun render(s: JSONObject) {
+        val asked = state?.optString("show") == "ask"
         state = s
         fillPicker()
         val tool = s.getString("tool")
@@ -512,6 +530,15 @@ class MainActivity : Activity() {
         val ink = if (tool == "eraser") Color.LTGRAY else Color.parseColor("#" + palette.getString(s.getInt("color")))
         preview.show(s.getDouble("width").toFloat(), if (tool == "highlighter") ink and 0xFFFFFF or 0x66000000 else ink)
         if (mode == "mouse") { sizePanel.visibility = View.GONE; colorPanel.visibility = View.GONE }
+        val show = s.optString("show") // only the Mac app has it
+        val canShow = mode == "screen" && show != ""
+        eye.visibility = if (canShow) View.VISIBLE else View.GONE
+        for (name in listOf("prev", "next")) actions.getValue(name).visibility = if (canShow) View.GONE else View.VISIBLE
+        select(eye, show == "on")
+        if (show == "ask" && !asked) sayAllow()
+        pad.overScreen = canShow && show == "on"
+        screen.visibility = if (pad.overScreen) View.VISIBLE else View.GONE
+        signal.background = if (pad.overScreen) round(0xB0000000.toInt(), dp(8).toFloat()) else null
         for (name in listOf("undo", "redo", "prev", "next")) enable(actions.getValue(name), s.getBoolean(name))
         for (b in tools.values + colors + size + actions.getValue("clear")) enable(b, mode != "mouse")
         pad.aspect = s.getDouble("aspect").toFloat().also { require(it > 0.01f && it < 100) }

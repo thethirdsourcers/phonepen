@@ -130,7 +130,7 @@ def pair(code):
 
     crowd = [socket.create_connection((HOST, PORT), 5) for _ in range(20)]  # strangers can't keep the real phone out
     new = Phone(key, computer)
-    new.send("s 2600 1200", "i", "p 7 12")
+    new.send("s 2600 1200", "i", "p 7 12", "v 0", "c show on")  # only the Mac app can show the screen: the last two do nothing here
     assert new.read() and len(new.shown) == 5 and new.pongs == [{"pong": 7}], (new.shown, new.pongs)
     stroke(new, [(500 + i % 900, 900) for i in range(7000)], pace=0)  # more than fits in one frame
     assert new.read(1) and new.shown[-1] == 7000, new.shown

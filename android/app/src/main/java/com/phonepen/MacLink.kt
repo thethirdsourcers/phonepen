@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.util.Base64
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -51,6 +52,7 @@ class MacLink(
     private val onIcon: (id: String, icon: Bitmap) -> Unit,
     private val onInk: (InkPage?) -> Unit, // null: a new connection, nothing known yet
     private val onDelay: (ms: Int) -> Unit, // there and back, about once a second
+    private val onPicture: (Picture) -> Unit, // of the computer's screen; not on the UI thread
 ) {
     private val nsd = context.getSystemService(NsdManager::class.java)
     private val prefs = context.getSharedPreferences("link", Context.MODE_PRIVATE)
@@ -157,6 +159,8 @@ class MacLink(
         lines.add("i") // from here on it also sends the ink; older versions ignore this
         val ink = InkReader()
         val pings = Pings()
+        var pictures = 0
+        val picture = ByteArrayOutputStream()
         val writer = thread(name = "mac-link-writer") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
             try {
@@ -175,8 +179,18 @@ class MacLink(
         try {
             while (true) {
                 val sealed = ByteArray(input.readUnsignedShort()).also(input::readFully)
-                val text = String(channel.open(sealed))
-                if (text.isEmpty()) continue
+                val plain = channel.open(sealed)
+                if (plain.isEmpty()) continue
+                if (plain[0] == 1.toByte()) { // a piece of a picture: 1, 1 if it's the last, data
+                    if (plain.size < 3 || picture.size() + plain.size > ScreenView.MOST) throw IOException("not a picture")
+                    picture.write(plain, 2, plain.size - 2)
+                    if (plain[1] == 0.toByte()) continue
+                    val n = ++pictures
+                    onPicture(Picture(picture.toByteArray()) { lines.add("v $n") })
+                    picture.reset()
+                    continue
+                }
+                val text = String(plain)
                 ui.removeCallbacks(tooSlow)
                 val state = JSONObject(text)
                 if (state.has("pong")) { pings.back(state)?.let { ui.post { if (queue === lines) onDelay(it) } }; continue }
@@ -197,11 +211,12 @@ class MacLink(
                     } else report(me, LinkStatus.Busy)
                     return@use
                 }
-                if (queue == null) {
+                val new = queue == null
+                queue = lines
+                if (new) {
                     prefs.edit().remove("secret").apply() // it worked, and only works once
                     ui.post { onInk(null) }
                 }
-                queue = lines
                 report(me, LinkStatus.Connected(state))
             }
         } finally {
