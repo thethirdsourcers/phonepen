@@ -2,7 +2,7 @@
 
 One native C++20 app for both. It does what the [Mac app](../mac) does and speaks the same protocol, so the phone app is the same.
 
-**Status: in testing.** Every change runs on Windows and Linux with a pretend phone (`tests/`). Not tried yet with a real pen.
+**New in 1.1.0.** Every change runs on Windows and Linux with a pretend phone (`tests/`). Not tried yet with a real pen.
 
 | Folder | What |
 |--------|------|

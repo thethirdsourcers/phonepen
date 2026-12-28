@@ -1,6 +1,6 @@
 # PhonePen
 
-Use a Galaxy phone with an S Pen as a pen tablet for the Mac. The phone stays black, the ink is on the Mac.
+Use a Galaxy phone with an S Pen as a pen tablet for the Mac, Windows or Linux. The phone stays black, the ink is on the computer.
 
 **[phonepen.thethirdsourcers.com](https://phonepen.thethirdsourcers.com)** · [Download](https://github.com/thethirdsourcers/phonepen/releases/latest) · [Privacy](https://phonepen.thethirdsourcers.com/privacy)
 
@@ -10,9 +10,17 @@ Use a Galaxy phone with an S Pen as a pen tablet for the Mac. The phone stays bl
 
 - **Mac** (macOS 14+): [PhonePen-macos.dmg](https://github.com/thethirdsourcers/phonepen/releases/latest/download/PhonePen-macos.dmg).
   It isn't notarized by Apple, so macOS blocks the first launch: open it once, then System Settings > Privacy & Security > Open Anyway.
+- **Windows** (10 version 1809 or later): [PhonePen-windows.exe](https://github.com/thethirdsourcers/phonepen/releases/latest/download/PhonePen-windows.exe).
+  Windows warns about an unknown publisher: More info > Run anyway. Allow PhonePen when the firewall asks, or the phone can't reach it.
+- **Linux** (Ubuntu 22.04, Debian 12 or later): [PhonePen-linux-amd64.deb](https://github.com/thethirdsourcers/phonepen/releases/latest/download/PhonePen-linux-amd64.deb),
+  then `sudo apt install ./PhonePen-linux-amd64.deb`. For Mouse mode on Wayland, log out and in once.
 - **Phone** (Android 11+): [PhonePen-android.apk](https://github.com/thethirdsourcers/phonepen/releases/latest/download/PhonePen-android.apk).
 
+Windows and Linux are new in 1.1.0 and haven't been tried with a real pen yet. Their limits are in [desktop/README.md](desktop/README.md).
+
 ## Use
+
+Written for the Mac; Windows and Linux work the same, with Ctrl instead of ⌘ and the logo in the system tray instead of the menu bar.
 
 1. Open PhonePen on the Mac, then on the phone, on the same Wi-Fi.
 2. The first time only: tap Scan QR Code on the phone and scan the code on the Mac. More phones: PhonePen menu > Pair a Phone.
@@ -52,8 +60,11 @@ Mac shortcuts: ⌘1/2/3 modes, ⌘Z/⇧⌘Z undo and redo, ⌘C copy the page as
 ## Files on the Mac
 
 `~/Library/Application Support/PhonePen/`: `notes.json` (all pages) and `mac.key` (this Mac's identity; deleting it means pairing again).
+On Windows `%LOCALAPPDATA%\PhonePen`, on Linux `~/.local/share/phonepen`; the key is called `computer.key` there.
 
 ## Security
+
+"Mac" stands for any computer here and under Protocol.
 
 - Pairing: the QR code holds the Mac's public key, a random one-time secret and the Mac's local addresses. The secret works once and
   only while the code is on screen. The phone talks only to Macs it has scanned; the Mac refuses phones that haven't.
@@ -92,7 +103,7 @@ Mac to phone: the button state as JSON (`PadState` in `mac/Model.swift`), whenev
 ## Build
 
 - `mac/build.sh` builds `mac/build/PhonePen.app` and runs its self-check (needs Xcode or its command line tools).
-- Windows and Linux (in testing, not released yet): see [desktop/README.md](desktop/README.md).
+- Windows and Linux: see [desktop/README.md](desktop/README.md).
 - `cd android && ./gradlew :app:assembleDebug` builds `android/app/build/outputs/apk/debug/app-debug.apk` (needs JDK 21 and the Android SDK).
 
 macOS ties the Accessibility permission to the app's signature. `mac/build.sh` signs with the certificate whose hash is in
@@ -103,7 +114,7 @@ Without that file every build counts as a new app: the switch in Settings looks 
 ## Release
 
 1. Change `VERSION` and add a `## <version>` section to `CHANGELOG.md`; commit and push.
-2. `git tag v<version> && git push origin v<version>`. GitHub Actions builds, signs and publishes the Mac app and the APK.
+2. `git tag v<version> && git push origin v<version>`. GitHub Actions builds and publishes the Mac, Windows and Linux apps and the APK (the Mac app and the APK are signed).
 3. Google Play: download `google-play` from that workflow run and upload it, see [docs/play-store/README.md](docs/play-store/README.md).
 
 `site/` is the website, on Cloudflare. A push to `main` that changes it deploys it.
