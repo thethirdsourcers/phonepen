@@ -424,7 +424,7 @@ struct WindowsDesktop final : Desktop {
     void createWindow() {
         current = this;
         registerClasses();
-        CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, L"PhonePen", L"PhonePen", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 800, nullptr, nullptr, instance, this);
+        CreateWindowExW(0, L"PhonePen", L"PhonePen", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 800, nullptr, nullptr, instance, this);
         surface = std::make_unique<Surface>(graphics, window);
     }
     void start(App& a, int show) {

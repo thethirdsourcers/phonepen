@@ -146,7 +146,11 @@ def run(lines):
     p.read()
     for line in lines:
         word, _, rest = line.partition(" ")
-        if word == "sleep": p.read(float(rest)) or sys.exit("hung up")
+        if word == "sleep":
+            end = time.time() + float(rest)
+            while time.time() < end:
+                p.send("")  # a phone without news still shows it's there
+                p.read(min(0.5, float(rest) / 2)) or sys.exit("hung up")
         elif word == "page": page(p)
         elif word == "print": p.read(); print(json.dumps(p.state)); print({k: len(v) for k, v in p.icons.items()})
         elif word == "app": p.read(); p.send(f"c mode {rest.split()[0]} " + next(t["id"] for t in p.state["targets"] if rest.split(None, 1)[1] in t["name"]))

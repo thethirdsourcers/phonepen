@@ -11,6 +11,7 @@ out.mkdir(parents=True, exist_ok=True)
 notes = Path(os.environ["LOCALAPPDATA"]) / "PhonePen" / "notes.json"
 os.environ["PHONEPEN_PORT"] = "45999"
 user = ctypes.windll.user32
+user.WindowFromPoint.argtypes = [wintypes.POINT]
 user.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 def picture(name):
@@ -35,6 +36,7 @@ def ink(p, box=None):
 
 editor = subprocess.Popen(["notepad.exe"])
 time.sleep(3)
+green = ink(picture("0-before"))
 me = subprocess.Popen([app])
 time.sleep(4)
 code = zxingcpp.read_barcodes(picture("1-pairing"))
@@ -53,8 +55,25 @@ shot = picture("4-window")
 assert "Notepad" in front(), front()
 r = wintypes.RECT()
 user.GetWindowRect(user.GetForegroundWindow(), ctypes.byref(r))
-assert ink(shot, (max(r.left, 0), max(r.top, 0), r.right, r.bottom)) > 300 and ink(shot) == ink(shot, (max(r.left, 0), max(r.top, 0), r.right, r.bottom)), "ink belongs inside the window"
-user.SetWindowPos(user.GetForegroundWindow(), 0, 0, 0, 0, 0, 1)  # the overlay lets the window be used
+inside = ink(shot, (max(r.left, 0), max(r.top, 0), r.right, r.bottom))
+assert inside > 300 and ink(shot) - inside <= green, "ink belongs inside the window"
+p.wait()
+
+# The ink follows its window, and hides behind another one. A click on it reaches the window below.
+p = phone("run", "c targets", "app screen Notepad", "sleep 0.5", "wave 400 300 1500 300", "sleep 6", wait=False)
+time.sleep(2.5)
+note = user.GetForegroundWindow()
+user.SetWindowPos(note, 0, r.left + 60, r.top + 40, 0, 0, 1)
+time.sleep(1)
+moved = picture("5-moved")
+assert ink(moved, (r.left + 60, r.top + 40, r.right, r.bottom)) > 300 and ink(moved, (r.left, r.top, r.left + 55, r.bottom)) == 0
+x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+root = lambda: user.GetAncestor(user.WindowFromPoint(wintypes.POINT(x, y)), 2)
+assert root() == note, "clicks go to the overlay"
+user.ShowWindow(note, 6)  # minimize
+time.sleep(1)
+assert ink(picture("6-hidden")) <= green
+user.ShowWindow(note, 9)
 assert p.wait() == 0
 
 phone("run", "c mode mouse d1", "sleep 0.5", "h 1300 600", "sleep 0.5")
@@ -64,11 +83,11 @@ w, h = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
 assert abs(at.x - w / 2) < 3 and abs(at.y - h / 2) < 3, (at.x, at.y, w, h)
 
 phone("run", "c mode page", "c next", "sleep 2", "state prev=true")
-picture("5-second-page")
+picture("7-second-page")
 window = user.FindWindowW("PhonePen", None)
 user.PostMessageW(window, 0x100, 0x70, 0)  # F1
 time.sleep(1)
-picture("6-guide")
+picture("8-guide")
 user.PostMessageW(window, 0x10, 0, 0)  # close
 assert me.wait(10) == 0
 book = json.loads(notes.read_text())
