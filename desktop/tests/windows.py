@@ -48,7 +48,9 @@ with zeroconf.Zeroconf() as z:  # the phone looks for the computer by name
     assert found, "not announced on the network"
     info = z.get_service_info("_phonepen._tcp.local.", found[0])
     assert info and info.port == 45999 and info.parsed_addresses(), info
-    print(found, info.parsed_addresses())
+    announced = [a for a in info.parsed_addresses() if "." in a]
+    print(announced, code[0].text.split("|")[3])
+    assert announced == code[0].text.split("|")[3].split(",")[:1], "only the real network's address"
 phone("pair", code[0].text)
 assert ink(picture("2-page")) > 1000
 

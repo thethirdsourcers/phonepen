@@ -8,6 +8,8 @@
 
 namespace pp {
 
+/// This computer's Wi-Fi and Ethernet addresses, "192.168.1.5", most likely first.
+std::vector<std::string> addresses();
 std::string base64(std::string_view);
 std::optional<std::string> unbase64(std::string_view);
 

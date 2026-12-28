@@ -78,20 +78,6 @@ std::vector<Network> networks() {
 
 bool isLoopback(uint32_t ip) { return ip >> 24 == 127; }
 
-/// The phone waits up to 2 seconds for each address that doesn't answer, so only likely ones are listed.
-std::string addresses() {
-    auto all = networks();
-    std::erase_if(all, [](auto& n) { return isLoopback(n.address); });
-    if (std::any_of(all.begin(), all.end(), [](auto& n) { return n.lan; })) std::erase_if(all, [](auto& n) { return !n.lan; });
-    if (all.size() > 4) all.resize(4);
-    std::string out;
-    for (auto& n : all) {
-        if (!out.empty()) out += ',';
-        for (int shift : {24, 16, 8, 0}) out += std::to_string(n.address >> shift & 255) + (shift ? "." : "");
-    }
-    return out;
-}
-
 bool isLocal(uint32_t peer) {
     if (isLoopback(peer)) return true;
     for (auto& n : networks()) if ((peer & n.mask) == (n.address & n.mask)) return true;
@@ -107,6 +93,20 @@ std::string nonce(uint64_t n) {
 constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 } // namespace
+
+/// The phone waits up to 2 seconds for each address that doesn't answer, so only likely ones are listed.
+std::vector<std::string> addresses() {
+    auto all = networks();
+    std::erase_if(all, [](auto& n) { return isLoopback(n.address); });
+    if (std::any_of(all.begin(), all.end(), [](auto& n) { return n.lan; })) std::erase_if(all, [](auto& n) { return !n.lan; });
+    if (all.size() > 4) all.resize(4);
+    std::vector<std::string> out;
+    for (auto& n : all) {
+        out.emplace_back();
+        for (int shift : {24, 16, 8, 0}) out.back() += std::to_string(n.address >> shift & 255) + (shift ? "." : "");
+    }
+    return out;
+}
 
 std::string base64(std::string_view s) {
     std::string out;
@@ -397,7 +397,8 @@ void Link::refuse(Session& s, std::string_view reason) {
 
 void Link::startPairing() {
     secret = base64(crypto::random(16));
-    code = "PHONEPEN1|" + base64(key.pub) + "|" + secret + "|" + addresses(); // for networks where the phone can't find us by name
+    code = "PHONEPEN1|" + base64(key.pub) + "|" + secret + "|";
+    for (auto& a : addresses()) code += (code.back() == '|' ? "" : ",") + a; // for networks where the phone can't find us by name
 }
 
 void Link::forgetPhones() {

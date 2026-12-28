@@ -1,4 +1,5 @@
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include "paint.hpp"
 #include <windowsx.h>
 #include <algorithm>
@@ -447,17 +448,43 @@ struct WindowsDesktop final : Desktop {
 };
 
 /// Lets the phone find this computer by name. If that fails, the addresses in the QR code still work.
-void advertise(uint16_t port) {
-    wchar_t host[256];
-    DWORD n = 256;
-    if (!GetComputerNameExW(ComputerNameDnsHostname, host, &n)) return;
-    const std::wstring name = std::wstring(host).substr(0, 60) + L"._phonepen._tcp.local", local = std::wstring(host) + L".local";
-    static DNS_SERVICE_REGISTER_REQUEST r{}; // has to outlive the registration, which lasts until the program ends
-    r.Version = DNS_QUERY_REQUEST_VERSION1;
-    r.pServiceInstance = DnsServiceConstructInstance(name.c_str(), local.c_str(), nullptr, nullptr, port, 0, 0, 0, nullptr, nullptr);
-    r.pRegisterCompletionCallback = [](DWORD, PVOID, PDNS_SERVICE_INSTANCE i) { if (i) DnsServiceFreeInstance(i); };
-    if (r.pServiceInstance) DnsServiceRegister(&r, nullptr);
-}
+/// Windows by itself also announces the networks of WSL and virtual machines, and the phone would try those first.
+class Advert {
+public:
+    explicit Advert(uint16_t p) : port(p) {}
+    /// Called now and then: the address changes with the network.
+    void refresh() {
+        const auto all = addresses();
+        const std::string now = all.empty() ? "" : all[0];
+        if (now == address || busy) return;
+        address = now;
+        if (request.pServiceInstance) {
+            DnsServiceDeRegister(&request, nullptr);
+            // The old one is still being taken back in the background, so it is left alone: a few bytes per change of network.
+            request = {};
+        }
+        if (now.empty()) return;
+        wchar_t host[256];
+        DWORD n = 256;
+        IN_ADDR ip{};
+        if (!GetComputerNameExW(ComputerNameDnsHostname, host, &n) || InetPtonW(AF_INET, wide(now).c_str(), &ip) != 1) return;
+        const std::wstring name = std::wstring(host).substr(0, 60) + L"._phonepen._tcp.local", local = std::wstring(host) + L".local";
+        IP4_ADDRESS ip4 = ntohl(ip.s_addr);
+        request.Version = DNS_QUERY_REQUEST_VERSION1;
+        request.pQueryContext = this;
+        request.pServiceInstance = DnsServiceConstructInstance(name.c_str(), local.c_str(), &ip4, nullptr, port, 0, 0, 0, nullptr, nullptr);
+        request.pRegisterCompletionCallback = [](DWORD, PVOID self, PDNS_SERVICE_INSTANCE i) {
+            if (i) DnsServiceFreeInstance(i);
+            static_cast<Advert*>(self)->busy = false;
+        };
+        if (request.pServiceInstance) busy = DnsServiceRegister(&request, nullptr) == DNS_REQUEST_PENDING;
+    }
+private:
+    uint16_t port;
+    std::string address;
+    DNS_SERVICE_REGISTER_REQUEST request{};
+    std::atomic<bool> busy = false;
+};
 
 } // namespace
 
@@ -479,7 +506,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int show) {
         desktop.createWindow();
         App app(desktop, folder);
         desktop.start(app, show);
-        advertise(app.link.port());
+        static Advert advert(app.link.port()); // Windows may still call it while the program ends
+        advert.refresh();
+        SetTimer(nullptr, 0, 5000, [](HWND, UINT, UINT_PTR, DWORD) { advert.refresh(); });
         MSG m;
         while (GetMessageW(&m, nullptr, 0, 0) > 0) {
             TranslateMessage(&m);
