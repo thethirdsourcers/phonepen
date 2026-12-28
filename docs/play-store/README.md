@@ -51,7 +51,7 @@ the Mac app; the handwriting on the page is a generated sample.
 
 | Form | Answer |
 |---|---|
-| Privacy policy | https://phonepen.thethirdsourcers.workers.dev/privacy (change to phonepen.thethirdsourcers.com once that domain works) |
+| Privacy policy | https://phonepen.thethirdsourcers.workers.dev/privacy (the domain works since 2026-12-28: change this, the website and the description to phonepen.thethirdsourcers.com after the first review) |
 | Sign-in details | Yes, restricted: Google counts QR codes and a second device. No account. Instructions: download PhonePen for Mac from https://github.com/thethirdsourcers/phonepen/releases/latest, open it, scan its QR code with the phone on the same Wi-Fi. |
 | Ads | No |
 | Content rating | All other app types; every question: No. Result: Everyone / All ages |
